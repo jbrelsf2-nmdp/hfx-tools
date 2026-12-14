@@ -165,6 +165,11 @@ hfx-qc metadata.json --write-report --topk 10 100 1000
 the input. QC output is never added to the HFX document, because the HFX schema does not allow
 extra properties.
 
+### Publishing on Zenodo
+
+`hfx-zenodo` publishes original frequency files as a Zenodo dataset record, with a dry run, sandbox
+support, approval gates and community submission. See [docs/zenodo-publishing.md](docs/zenodo-publishing.md).
+
 ### Remote frequency data
 
 An HFX whose `metadata.frequencyLocation` is an `http(s)://` URL packs into a small archive that
