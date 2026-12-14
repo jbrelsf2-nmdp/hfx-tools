@@ -101,9 +101,15 @@ def validate_remote_url(url: str) -> str:
 
 
 def remote_basename(url: str) -> str:
-    """Return the last path segment of ``url`` (query string ignored), or ``"remote"``."""
-    name = unquote(Path(urlparse(url).path).name)
-    return name or "remote"
+    """Return the file name a URL refers to (query string ignored), or ``"remote"``.
+
+    Zenodo file URLs end in ``/<name>/content``. For those the name is the segment before
+    ``content``.
+    """
+    parts = [unquote(p) for p in urlparse(url).path.split("/") if p]
+    if len(parts) >= 2 and parts[-1] == "content":
+        return parts[-2]
+    return parts[-1] if parts else "remote"
 
 
 def default_cache_dir() -> Path:

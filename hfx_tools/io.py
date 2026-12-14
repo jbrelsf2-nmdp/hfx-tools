@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import urlparse
 
-from .remote import FetchOptions, fetch_remote
+from .remote import FetchOptions, fetch_remote, remote_basename
 from .util import safe_relpath
 
 
@@ -65,6 +65,8 @@ def _resolve_header_mapping(hfx_obj: dict[str, Any]) -> dict[str, str]:
 
 def _location_suffix(location: str) -> str:
     """Lower-case file suffix of a path or URL, ignoring any query string."""
+    if urlparse(location).scheme in ("http", "https"):
+        return Path(remote_basename(location)).suffix.lower()
     return Path(urlparse(location).path).suffix.lower()
 
 
@@ -469,3 +471,38 @@ def set_inline_frequency_data(hfx_obj: dict[str, Any], rows: list[tuple[str, flo
     """
     hfx_obj.setdefault("metadata", {})["frequencyLocation"] = "inline"
     hfx_obj["frequencyData"] = [{"haplotype": haplo, "frequency": freq} for haplo, freq in rows]
+
+
+def iter_hfx_archive_rows(
+    path: Path, fetch_options: FetchOptions | None = None
+) -> Iterator[tuple[str, float]]:
+    """Yield ``(haplotype, frequency)`` rows from a ``.hfx`` archive.
+
+    Works for archives with inline data, a bundled data file, or a remote ``http(s)``
+    location (downloaded to the cache first and then streamed). Rows are never all held in
+    memory for CSV data.
+    """
+    import tempfile
+
+    with zipfile.ZipFile(path) as z:
+        hfx_obj = json.loads(z.read("metadata.json").decode("utf-8"))
+        loc = hfx_obj.get("metadata", {}).get("frequencyLocation")
+        if not loc:
+            raise ValueError("metadata.frequencyLocation is required")
+        kind, rel = parse_frequency_location(loc)
+        if kind != "file":
+            yield from iter_frequency_rows(Path(path), hfx_obj, fetch_options)
+            return
+        member = Path(rel or "").name
+        if member not in z.namelist():
+            raise FileNotFoundError(f"Referenced frequency file '{rel}' not found inside {path}")
+        header_map = _resolve_header_mapping(hfx_obj)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / member
+            with z.open(member) as src, target.open("wb") as dst:
+                while chunk := src.read(1 << 20):
+                    dst.write(chunk)
+            if target.suffix.lower() == ".parquet":
+                yield from load_parquet(target, header_map=header_map)
+            else:
+                yield from iter_csv(target, header_map=header_map)

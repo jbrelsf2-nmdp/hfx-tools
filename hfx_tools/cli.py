@@ -13,6 +13,12 @@ from .pack import pack_hfx
 from .prepare import PrepareError, prepare_release, refresh_documents
 from .qc import qc_hfx
 from .reduce import DEFAULT_FREQ_TOLERANCE, reduce_loci_hfx
+from .release_hfx import (
+    ReleaseHfxError,
+    build_release_hfx,
+    read_populations,
+    verify_release_dir,
+)
 from .release_qc import TOP_K_DEFAULT, ReleaseConfig, run_release, write_outputs
 from .remote import FetchError, FetchOptions, fetch_remote, file_digests
 
@@ -307,6 +313,58 @@ def _run_prepare(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def _add_build_release_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("config", type=Path, help="Release HFX build config JSON")
+    parser.add_argument("--manifest", type=Path, required=True, help="hfx-zenodo release manifest")
+    parser.add_argument("--qc", type=Path, required=True, help="qc.json from the release QC")
+    parser.add_argument("-o", "--out", type=Path, required=True, help="Output directory")
+    parser.add_argument(
+        "--sidecar", type=Path, default=None, help="Sidecar path (default: OUT/sidecar.json)"
+    )
+
+
+def _run_build_release(args: argparse.Namespace) -> None:
+    cfg = json.loads(args.config.read_text(encoding="utf-8"))
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    qc = json.loads(args.qc.read_text(encoding="utf-8"))
+    pops = read_populations(args.config.parent / cfg["populations_csv"])
+    try:
+        sidecar = build_release_hfx(cfg, manifest, qc, pops, args.out)
+    except ReleaseHfxError as exc:
+        raise SystemExit(f"build failed: {exc}") from exc
+    path = args.sidecar or args.out / "sidecar.json"
+    path.write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"Wrote {len(sidecar['entries'])} HFX files to {args.out} and {path}")
+
+
+def _add_verify_release_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("hfx_dir", type=Path, help="Directory with the .hfx files")
+    parser.add_argument("--sidecar", type=Path, default=None, help="Catalog sidecar JSON")
+    parser.add_argument("--deep", action="store_true", help="Also parse each data file")
+    parser.add_argument("--only", nargs="+", default=None, help="Verify only these .hfx names")
+    _add_fetch_arguments(parser)
+
+
+def _run_verify_release(args: argparse.Namespace) -> None:
+    sidecar = json.loads(args.sidecar.read_text(encoding="utf-8")) if args.sidecar else None
+    results = verify_release_dir(
+        args.hfx_dir,
+        _fetch_options(args),
+        sidecar,
+        deep=args.deep,
+        only=set(args.only) if args.only else None,
+    )
+    bad = 0
+    for name, problems in results.items():
+        print(f"{'OK  ' if not problems else 'FAIL'} {name}")
+        for p in problems:
+            print(f"     {p}")
+        bad += bool(problems)
+    print(f"{len(results) - bad} of {len(results)} verified")
+    if bad or not results:
+        raise SystemExit(1)
+
+
 def _run_reduce(args: argparse.Namespace) -> None:
     hash_alg = None if args.hash == "none" else args.hash
     result = reduce_loci_hfx(
@@ -398,6 +456,29 @@ def prepare_release_main(argv: Sequence[str] | None = None) -> None:
     _run_prepare(parser.parse_args(argv))
 
 
+def build_release_main(argv: Sequence[str] | None = None) -> None:
+    """Run the standalone ``hfx-build-release`` command."""
+    parser = argparse.ArgumentParser(
+        prog="hfx-build-release",
+        description="Build lightweight HFX files for a published release, plus the catalog sidecar",
+    )
+    _add_build_release_arguments(parser)
+    _run_build_release(parser.parse_args(argv))
+
+
+def verify_release_main(argv: Sequence[str] | None = None) -> None:
+    """Run the standalone ``hfx-verify-release`` command."""
+    parser = argparse.ArgumentParser(
+        prog="hfx-verify-release",
+        description=(
+            "Validate HFX files against the schema and check that each referenced data file "
+            "is reachable and matches its archived checksum"
+        ),
+    )
+    _add_verify_release_arguments(parser)
+    _run_verify_release(parser.parse_args(argv))
+
+
 def reduce_main(argv: Sequence[str] | None = None) -> None:
     """Run the standalone ``hfx-reduce-loci`` command."""
     parser = argparse.ArgumentParser(
@@ -446,6 +527,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     _add_prepare_arguments(p_prep)
     p_prep.set_defaults(handler=_run_prepare)
+
+    p_brel = sub.add_parser("build-release", help="Build HFX files for a published release")
+    _add_build_release_arguments(p_brel)
+    p_brel.set_defaults(handler=_run_build_release)
+
+    p_vrel = sub.add_parser("verify-release", help="Verify HFX files and their remote data")
+    _add_verify_release_arguments(p_vrel)
+    p_vrel.set_defaults(handler=_run_verify_release)
 
     p_reduce = sub.add_parser(
         "reduce-loci",

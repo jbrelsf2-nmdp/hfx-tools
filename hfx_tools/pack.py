@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,6 +14,7 @@ from .submission_identity import validate_submission_identity
 from .util import file_hash
 
 IDENTITY_ARCNAME = "submission-identity.json"
+_FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 _REMOTE_CHECKSUM_KEYS = ("bytes", "sha256", "md5")
 
 
@@ -24,6 +26,8 @@ def pack_hfx(
     submission_identity: Mapping[str, Any] | None = None,
     remote_checksums: Mapping[str, Any] | None = None,
     validate_schema: bool = True,
+    reproducible: bool = False,
+    remote_name: str | None = None,
 ) -> None:
     """Pack a metadata JSON (and any local frequency file) into a ``.hfx`` archive.
 
@@ -44,6 +48,10 @@ def pack_hfx(
             makes no network requests.
         validate_schema: Validate the document against the HFX JSON Schema before
             writing. Disable only for debugging.
+        remote_name: File name to record for a remote data file in ``MANIFEST.json`` (default:
+            taken from the URL).
+        reproducible: Use fixed timestamps and permissions inside the archive, so the same
+            input always gives the same archive bytes.
 
     Raises:
         ValueError: invalid document, remote location, checksums, or identity.
@@ -88,7 +96,11 @@ def pack_hfx(
         files_to_add.append((freq_file_path, freq_arcname))
     elif kind == "http":
         validate_remote_url(freq_loc)
-        remote_record = {"path": remote_basename(freq_loc), "url": freq_loc, "remote": True}
+        remote_record = {
+            "path": remote_name or remote_basename(freq_loc),
+            "url": freq_loc,
+            "remote": True,
+        }
         remote_record.update(_clean_remote_checksums(remote_checksums))
     else:  # pragma: no cover - parse_frequency_location only returns the kinds above
         raise ValueError(f"Unsupported frequencyLocation: {freq_loc}")
@@ -107,19 +119,31 @@ def pack_hfx(
             rec[hash_alg] = digest
         manifest_files.append(rec)
 
+    def put(z: zipfile.ZipFile, name: str, data: bytes) -> None:
+        if reproducible:
+            z.writestr(_info(name), data)
+        else:
+            z.writestr(name, data)
+
     with zipfile.ZipFile(out_path, mode="w", compression=zipfile.ZIP_DEFLATED) as z:
         # Write metadata.json from in-memory JSON to ensure normalized formatting & updated pointer
         meta_bytes = json.dumps(hfx, indent=2).encode("utf-8") + b"\n"
-        z.writestr(metadata_arcname, meta_bytes)
+        put(z, metadata_arcname, meta_bytes)
         _manifest_add(metadata_arcname, len(meta_bytes), None)
 
         if identity is not None:
             identity_bytes = json.dumps(identity, indent=2).encode("utf-8") + b"\n"
-            z.writestr(IDENTITY_ARCNAME, identity_bytes)
+            put(z, IDENTITY_ARCNAME, identity_bytes)
             _manifest_add(IDENTITY_ARCNAME, len(identity_bytes), None)
 
         for src_path, arcname in files_to_add:
-            z.write(src_path, arcname)
+            if reproducible:
+                with src_path.open("rb") as fin:
+                    big = src_path.stat().st_size > 2**31
+                    with z.open(_info(arcname), "w", force_zip64=big) as fout:
+                        shutil.copyfileobj(fin, fout, 1 << 20)
+            else:
+                z.write(src_path, arcname)
             digest = file_hash(src_path, hash_alg) if hash_alg else None
             _manifest_add(arcname, src_path.stat().st_size, digest)
 
@@ -130,7 +154,7 @@ def pack_hfx(
                 "files": man_files,
             }
             man_bytes = json.dumps(man, indent=2).encode("utf-8") + b"\n"
-            z.writestr("MANIFEST.json", man_bytes)
+            put(z, "MANIFEST.json", man_bytes)
 
         # Optional classic checksum listing (bundled files only, so `sha256sum -c` works)
         if hash_alg:
@@ -139,7 +163,14 @@ def pack_hfx(
                 if hash_alg in rec:
                     lines.append(f"{rec[hash_alg]}  {rec['path']}")
             if lines:
-                z.writestr(f"{hash_alg.upper()}SUMS", ("\n".join(lines) + "\n").encode("utf-8"))
+                put(z, f"{hash_alg.upper()}SUMS", ("\n".join(lines) + "\n").encode("utf-8"))
+
+
+def _info(name: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    return info
 
 
 def _clean_remote_checksums(values: Mapping[str, Any] | None) -> dict[str, Any]:
