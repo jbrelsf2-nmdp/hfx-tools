@@ -12,6 +12,7 @@ from .inspect import inspect_any
 from .pack import pack_hfx
 from .qc import qc_hfx
 from .reduce import DEFAULT_FREQ_TOLERANCE, reduce_loci_hfx
+from .release_qc import TOP_K_DEFAULT, ReleaseConfig, run_release, write_outputs
 from .remote import FetchError, FetchOptions, fetch_remote, file_digests
 
 
@@ -226,6 +227,43 @@ def _run_fetch(args: argparse.Namespace) -> None:
     print(json.dumps({"path": str(path), "bytes": size, "sha256": sha256, "md5": md5}, indent=2))
 
 
+def _add_release_qc_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("source_dir", type=Path, help="Directory holding the original data files")
+    parser.add_argument("-c", "--config", type=Path, required=True, help="Release config JSON")
+    parser.add_argument("-o", "--out", type=Path, required=True, help="Output directory")
+    parser.add_argument(
+        "--top-k", type=int, nargs="+", default=list(TOP_K_DEFAULT), help="Top-K cutoffs"
+    )
+    parser.add_argument(
+        "--tmp-dir",
+        type=Path,
+        default=None,
+        help="Directory for temporary files (duplicate check); default is the system temp dir",
+    )
+    parser.add_argument(
+        "--fail-on",
+        choices=["error", "warning", "never"],
+        default="error",
+        help="Exit non-zero when an issue of this level (or worse) is found",
+    )
+
+
+def _run_release_qc(args: argparse.Namespace) -> None:
+    config = ReleaseConfig.load(args.config)
+    result = run_release(args.source_dir, config, args.top_k, args.tmp_dir)
+    for path in write_outputs(result, args.out):
+        print(f"Wrote: {path}")
+    s = result["summary"]
+    print(
+        f"{s['files']} files, {s['populations']} populations: "
+        f"{s['errors']} errors, {s['warnings']} warnings"
+    )
+    if (args.fail_on == "error" and s["errors"]) or (
+        args.fail_on == "warning" and (s["errors"] or s["warnings"])
+    ):
+        raise SystemExit(1)
+
+
 def _run_reduce(args: argparse.Namespace) -> None:
     hash_alg = None if args.hash == "none" else args.hash
     result = reduce_loci_hfx(
@@ -291,6 +329,19 @@ def fetch_main(argv: Sequence[str] | None = None) -> None:
     _run_fetch(parser.parse_args(argv))
 
 
+def release_qc_main(argv: Sequence[str] | None = None) -> None:
+    """Run the standalone ``hfx-release-qc`` command."""
+    parser = argparse.ArgumentParser(
+        prog="hfx-release-qc",
+        description=(
+            "Inventory and QC original frequency files (read-only, no network). Writes "
+            "inventory.json/csv, qc.json, qc-summary.csv, qc-report.md and SHA256SUMS."
+        ),
+    )
+    _add_release_qc_arguments(parser)
+    _run_release_qc(parser.parse_args(argv))
+
+
 def reduce_main(argv: Sequence[str] | None = None) -> None:
     """Run the standalone ``hfx-reduce-loci`` command."""
     parser = argparse.ArgumentParser(
@@ -327,6 +378,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     _add_fetch_command_arguments(p_fetch)
     p_fetch.set_defaults(handler=_run_fetch)
+
+    p_rqc = sub.add_parser(
+        "release-qc", help="Inventory and QC original frequency files (read-only, no network)"
+    )
+    _add_release_qc_arguments(p_rqc)
+    p_rqc.set_defaults(handler=_run_release_qc)
 
     p_reduce = sub.add_parser(
         "reduce-loci",
