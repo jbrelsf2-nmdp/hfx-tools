@@ -132,7 +132,7 @@ def cmd_draft(ctx: Context) -> int:
         )
     finally:
         ctx.save()
-    print(f"Draft {dep['id']} ready. Reserved DOI: {ctx.state.get('reserved_doi')}")
+    print(f"Draft {dep['id']} ready. Reserved DOI: {ctx.state.get('reserved_doi')}", flush=True)
     return 0
 
 
@@ -141,7 +141,11 @@ def cmd_upload(ctx: Context) -> int:
         raise z.ZenodoError("No draft yet. Run 'draft' first.")
     try:
         z.upload_files(
-            ctx.client(), ctx.state, ctx.local, ctx.args.prune, lambda m: print(f"  {m}")
+            ctx.client(),
+            ctx.state,
+            ctx.local,
+            ctx.args.prune,
+            lambda m: print(f"  {m}", flush=True),
         )
     finally:
         ctx.save()

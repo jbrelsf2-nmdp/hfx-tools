@@ -41,6 +41,7 @@ class FakeZenodo:
         self.auth_seen: list[str | None] = []
         self.fail: list[tuple[str, str, int]] = []  # (method, path regex, status) consumed once
         self.corrupt_upload = False
+        self.timeouts: list[tuple[str, float | None]] = []
 
     # --- helpers -------------------------------------------------------------------------
     def _err(self, url: str, code: int, message: str = "error") -> urllib.error.HTTPError:
@@ -77,6 +78,7 @@ class FakeZenodo:
         path = parsed.path[len("/api") :] if parsed.path.startswith("/api") else parsed.path
         query = parse_qs(parsed.query)
         self.calls.append((method, path))
+        self.timeouts.append((method, timeout))
         self.auth_seen.append(request.get_header("Authorization"))
         if request.get_header("Authorization") != f"Bearer {self.token}":
             raise self._err(request.full_url, 401, "bad token")

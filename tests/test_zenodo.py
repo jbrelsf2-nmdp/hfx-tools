@@ -451,3 +451,16 @@ def test_network_errors_become_clean_errors(config, tmp_path):
     with pytest.raises(z.ZenodoError) as exc:
         client.request("GET", "/deposit/depositions")
     assert TOKEN not in str(exc.value)
+
+
+def test_upload_timeout_grows_with_file_size(fake, tmp_path):
+    big = tmp_path / "big.bin"
+    big.write_bytes(b"x" * 10_000)
+    client = z.ZenodoClient(API, TOKEN, opener=fake, timeout=60, upload_min_rate=100)
+    _, dep = client.request("POST", "/deposit/depositions")
+    client.request("PUT", f"{API}/files/bucket-{dep['id']}/big.bin", body_file=big)
+    client.request("GET", "/deposit/depositions")
+    put = [t for m, t in fake.timeouts if m == "PUT"][0]
+    get = [t for m, t in fake.timeouts if m == "GET"][0]
+    assert put == 120 + 10_000 / 100  # scaled for the 10 kB file at an assumed 100 B/s
+    assert get == 60  # ordinary requests keep the configured timeout

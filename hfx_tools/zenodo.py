@@ -321,6 +321,7 @@ class ZenodoClient:
         timeout: float = 60.0,
         retries: int = 3,
         backoff: float = 1.0,
+        upload_min_rate: int = 250_000,
     ):
         if not token or any(c.isspace() for c in token):
             raise ConfigError("The Zenodo token is empty or contains whitespace")
@@ -330,6 +331,7 @@ class ZenodoClient:
         self.timeout = timeout
         self.retries = max(1, retries)
         self.backoff = backoff
+        self.upload_min_rate = upload_min_rate  # bytes/s assumed when sizing upload timeouts
         self._host = urlparse(self.api_base).netloc
 
     def _url(self, path: str) -> str:
@@ -379,7 +381,12 @@ class ZenodoClient:
                 headers["Content-Type"] = "application/json"
             req = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
-                with self._open(req, timeout=self.timeout) as resp:
+                timeout = self.timeout
+                if body_file is not None:
+                    # Zenodo checksums the whole file before it answers, so the wait for the
+                    # reply grows with the file size.
+                    timeout = max(timeout, 120 + body_file.stat().st_size / self.upload_min_rate)
+                with self._open(req, timeout=timeout) as resp:
                     raw = resp.read()
                     status = getattr(resp, "status", 200)
                 return status, (json.loads(raw) if raw else None)
