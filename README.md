@@ -97,8 +97,8 @@ This design allows hackathon participants to:
 The HFX standard supports four types of frequency data locations:
 
 1. **Inline** - `"frequencyLocation": "inline"` with `frequencyData` array in same JSON
-2. **Remote** - `"frequencyLocation": "https://zenodo.org/.../data.csv"` or S3 URL
-3. **File (CSV)** - `"frequencyLocation": "file://frequencies.csv"` pointing to file within HFX bundle
+2. **Remote** - `"frequencyLocation": "https://zenodo.org/.../data.csv"` (http(s) only; see [Remote frequency data](#remote-frequency-data))
+3. **File (CSV)** - `"frequencyLocation": "file://frequencies.csv"` (or gzip-compressed, e.g. `file://freqs.csv.gz`) pointing to file within HFX bundle
 4. **File (Parquet)** - Same as above but with `.parquet` extension
 
 ### CLI: Build from folder
@@ -158,8 +158,50 @@ hfx-tools inspect example.hfx   # Equivalent generic command
 ### CLI: QC
 
 ```bash
-hfx-qc metadata.json --write-metadata --topk 10 100 1000
+hfx-qc metadata.json --write-report --topk 10 100 1000
 ```
+
+`--write-report` (alias `--write-metadata`) writes the statistics to `metadata.qc.json` next to
+the input. QC output is never added to the HFX document, because the HFX schema does not allow
+extra properties.
+
+### Remote frequency data
+
+An HFX whose `metadata.frequencyLocation` is an `http(s)://` URL packs into a small archive that
+contains only `metadata.json` (plus `MANIFEST.json`). Packing never downloads the data.
+
+```bash
+# Optional: download once, verify, and print size and checksums (cached for reuse)
+hfx-fetch https://zenodo.org/records/12345/files/AAFA.freqs.gz
+
+# Record the known size and checksums in MANIFEST.json (no network access)
+hfx-pack metadata.json -o AAFA.hfx --manifest \
+  --remote-bytes 67840552 --remote-sha256 <sha256>
+hfx-build my_submission -n AAFA --no-auto-update-location --remote-sha256 <sha256>
+```
+
+The manifest entry for the remote file has `"remote": true` and a `"url"`. It is not listed in the
+`SHA256SUMS` file, which covers bundled files only.
+
+Reading remote data (`hfx-qc`, `iter_frequency_rows`) downloads to a local cache, then parses from
+there. Downloads stream to disk, follow redirects, time out, and retry network errors, truncated
+transfers, and HTTP 5xx/408/429. A file that fails its size or checksum check is never left in the
+cache.
+
+| Setting | CLI | Environment |
+|---|---|---|
+| Cache directory (default `~/.cache/hfx-tools`) | `--cache-dir` | `HFX_TOOLS_CACHE` |
+| No network; use the cache only | `--offline` | `HFX_TOOLS_OFFLINE=1` |
+| Timeout and attempts | `--timeout`, `--retries` | |
+
+Fetching (`hfx_tools.remote.fetch_remote`) is separate from parsing, so a cached file can be reused
+without any network access. Gzip-compressed CSVs (local or remote) are detected from their content
+and read row by row. Locus reduction does not support remote data yet.
+
+### Submission identity
+
+`pack_hfx(..., submission_identity=...)` stores the contributor identity in the archive member
+`submission-identity.json`, not in `metadata.json`.
 
 ### CLI: Reduce loci (marginalization)
 
@@ -282,6 +324,9 @@ The build process includes an extensible validation framework with built-in vali
 3. **Frequency location** - Validates frequency location format (inline, file://, http://)
 4. **Frequency data format** - Checks inline frequency data structure, types, and duplicates
 5. **File references** - Verifies that referenced data files exist
+6. **JSON Schema** - Validates the whole document against the version-specific HFX JSON Schema
+   (vendored in `hfx_tools/schemas`). `hfx-pack` and `hfx-build` refuse documents that fail; use
+   `--skip-schema-validation` only for debugging.
 
 Validation results are logged and returned with error/warning levels. The build fails if any
 error-level validations fail.
@@ -317,7 +362,7 @@ done
 
 ### Scenario 2: Remote frequency data
 
-Point to frequencies hosted on Zenodo or S3 without bundling:
+Point to frequencies hosted on Zenodo (or any http(s) server) without bundling:
 
 ```json
 {

@@ -7,8 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from .io import parse_frequency_location, read_hfx_json
+from .remote import remote_basename, validate_remote_url
+from .schema import assert_valid_document
 from .submission_identity import validate_submission_identity
 from .util import file_hash
+
+IDENTITY_ARCNAME = "submission-identity.json"
+_REMOTE_CHECKSUM_KEYS = ("bytes", "sha256", "md5")
 
 
 def pack_hfx(
@@ -17,7 +22,33 @@ def pack_hfx(
     write_manifest: bool = False,
     hash_alg: str | None = None,
     submission_identity: Mapping[str, Any] | None = None,
+    remote_checksums: Mapping[str, Any] | None = None,
+    validate_schema: bool = True,
 ) -> None:
+    """Pack a metadata JSON (and any local frequency file) into a ``.hfx`` archive.
+
+    The archive always contains ``metadata.json``. For a local ``file://`` location the
+    data file is added too. For an ``http(s)://`` location nothing is downloaded and
+    the data file is not included; the location stays in ``metadata.frequencyLocation``.
+
+    Args:
+        metadata_json: Source metadata JSON. It is never modified.
+        out_path: Output ``.hfx`` path.
+        write_manifest: Add ``MANIFEST.json``.
+        hash_alg: ``"md5"`` or ``"sha256"``; adds checksums for bundled files.
+        submission_identity: Contributor identity. It is stored in the separate archive
+            member ``submission-identity.json`` because the HFX schema does not allow
+            extra properties in ``metadata.json``.
+        remote_checksums: Known ``bytes``, ``sha256`` and/or ``md5`` of the remote file,
+            recorded in ``MANIFEST.json``. They are supplied by the caller; this function
+            makes no network requests.
+        validate_schema: Validate the document against the HFX JSON Schema before
+            writing. Disable only for debugging.
+
+    Raises:
+        ValueError: invalid document, remote location, checksums, or identity.
+        FileNotFoundError: a referenced local frequency file does not exist.
+    """
     hfx = read_hfx_json(metadata_json)
     # Ensure top-level version per schema
     if "version" not in hfx:
@@ -25,25 +56,24 @@ def pack_hfx(
     md = hfx.get("metadata", {})
     if "frequencyLocation" not in md:
         raise ValueError("metadata.frequencyLocation is required")
-    if submission_identity is not None:
-        # This modifies only the in-memory document that is written to the archive.
-        # The source metadata JSON remains the scientific record supplied by the user.
-        md["submissionIdentity"] = validate_submission_identity(submission_identity)
-        hfx["metadata"] = md
+    identity = validate_submission_identity(submission_identity) if submission_identity else None
 
     freq_loc = md["frequencyLocation"]
     kind, rel = parse_frequency_location(freq_loc)
+
+    if remote_checksums and kind != "http":
+        raise ValueError("remote_checksums can only be used with an http(s) frequencyLocation")
 
     files_to_add: list[tuple[Path, str]] = []
 
     # Always include metadata.json (submission JSON)
     # We write it into the archive as "metadata.json"
     # (even if the input file was called something else)
-    # NOTE: If normalize_data_path, we may update metadata.frequencyLocation
     metadata_arcname = "metadata.json"
 
     freq_file_path: Path | None = None
     freq_arcname: str | None = None
+    remote_record: dict[str, Any] | None = None
 
     if kind == "inline":
         pass
@@ -56,13 +86,20 @@ def pack_hfx(
         md["frequencyLocation"] = f"file://{freq_arcname}"
         hfx["metadata"] = md
         files_to_add.append((freq_file_path, freq_arcname))
-    else:
-        raise ValueError("http(s) frequencyLocation not supported for bundling in MVP")
+    elif kind == "http":
+        validate_remote_url(freq_loc)
+        remote_record = {"path": remote_basename(freq_loc), "url": freq_loc, "remote": True}
+        remote_record.update(_clean_remote_checksums(remote_checksums))
+    else:  # pragma: no cover - parse_frequency_location only returns the kinds above
+        raise ValueError(f"Unsupported frequencyLocation: {freq_loc}")
+
+    if validate_schema:
+        assert_valid_document(hfx)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Build MANIFEST entries as we add files
-    manifest_files = []
+    manifest_files: list[dict[str, Any]] = []
 
     def _manifest_add(arcname: str, data_bytes: int, digest: str | None):
         rec = {"path": arcname, "bytes": int(data_bytes)}
@@ -76,23 +113,52 @@ def pack_hfx(
         z.writestr(metadata_arcname, meta_bytes)
         _manifest_add(metadata_arcname, len(meta_bytes), None)
 
+        if identity is not None:
+            identity_bytes = json.dumps(identity, indent=2).encode("utf-8") + b"\n"
+            z.writestr(IDENTITY_ARCNAME, identity_bytes)
+            _manifest_add(IDENTITY_ARCNAME, len(identity_bytes), None)
+
         for src_path, arcname in files_to_add:
             z.write(src_path, arcname)
             digest = file_hash(src_path, hash_alg) if hash_alg else None
             _manifest_add(arcname, src_path.stat().st_size, digest)
 
         if write_manifest:
+            man_files = [*manifest_files, *([remote_record] if remote_record else [])]
             man = {
                 "format": "hfx-bundle-manifest-v1",
-                "files": manifest_files,
+                "files": man_files,
             }
             man_bytes = json.dumps(man, indent=2).encode("utf-8") + b"\n"
             z.writestr("MANIFEST.json", man_bytes)
 
-        # Optional classic checksum listing
+        # Optional classic checksum listing (bundled files only, so `sha256sum -c` works)
         if hash_alg:
             lines = []
             for rec in manifest_files:
                 if hash_alg in rec:
                     lines.append(f"{rec[hash_alg]}  {rec['path']}")
-            z.writestr(f"{hash_alg.upper()}SUMS", ("\n".join(lines) + "\n").encode("utf-8"))
+            if lines:
+                z.writestr(f"{hash_alg.upper()}SUMS", ("\n".join(lines) + "\n").encode("utf-8"))
+
+
+def _clean_remote_checksums(values: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate and normalise caller-supplied remote file size and digests."""
+    if not values:
+        return {}
+    unknown = set(values) - set(_REMOTE_CHECKSUM_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown remote checksum keys: {sorted(unknown)}")
+    out: dict[str, Any] = {}
+    if values.get("bytes") is not None:
+        size = values["bytes"]
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError("remote 'bytes' must be a non-negative integer")
+        out["bytes"] = size
+    for key, length in (("sha256", 64), ("md5", 32)):
+        if values.get(key) is not None:
+            digest = str(values[key]).strip().lower()
+            if len(digest) != length or any(c not in "0123456789abcdef" for c in digest):
+                raise ValueError(f"remote '{key}' must be {length} hexadecimal characters")
+            out[key] = digest
+    return out

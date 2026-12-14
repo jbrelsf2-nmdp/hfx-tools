@@ -20,6 +20,8 @@ def build_hfx_from_folder(
     hash_alg: str = "sha256",
     auto_update_frequency_location: bool = True,
     submission_identity: Mapping[str, Any] | None = None,
+    remote_checksums: Mapping[str, Any] | None = None,
+    validate_schema: bool = True,
 ) -> dict[str, Any]:
     """Build an HFX bundle from a folder.
 
@@ -35,7 +37,9 @@ def build_hfx_from_folder(
         write_manifest: Include MANIFEST.json in archive
         hash_alg: Hash algorithm for manifest ("md5", "sha256", or None)
         auto_update_frequency_location: Auto-update metadata to point to detected data file
-        submission_identity: Identity added only to metadata inside the output bundle
+        submission_identity: Identity stored as a separate member of the output bundle
+        remote_checksums: Known bytes/sha256/md5 of a remote frequency file (no download)
+        validate_schema: Validate the document against the HFX JSON Schema
 
     Returns:
         Dictionary with build results including validation results and output path
@@ -104,6 +108,8 @@ def build_hfx_from_folder(
 
     # Run validation
     validator = ValidationFramework()
+    if not validate_schema:
+        validator._validators.pop("json_schema", None)
     validation_results = validator.validate(metadata_json, hfx_obj, input_folder)
 
     # Log validation results
@@ -132,6 +138,8 @@ def build_hfx_from_folder(
             write_manifest=write_manifest,
             hash_alg=hash_alg,
             submission_identity=submission_identity,
+            remote_checksums=remote_checksums,
+            validate_schema=validate_schema,
         )
         logger.info(f"Successfully created: {output_path}")
     except Exception as e:

@@ -5,7 +5,8 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .io import load_frequency_rows, read_hfx_json, write_hfx_json
+from .io import load_frequency_rows, read_hfx_json
+from .remote import FetchOptions
 from .util import flatten_index_row
 
 
@@ -75,17 +76,31 @@ def compute_qc(rows: list[tuple[str, float]], topk: list[int]) -> dict[str, Any]
     return qc
 
 
-def qc_hfx(metadata_json: Path, write_metadata: bool, index_row: bool, topk: list[int]) -> None:
+def qc_report_path(metadata_json: Path) -> Path:
+    """Sidecar path for QC output: ``<metadata stem>.qc.json`` next to the metadata file."""
+    return metadata_json.with_name(f"{metadata_json.stem}.qc.json")
+
+
+def qc_hfx(
+    metadata_json: Path,
+    write_metadata: bool,
+    index_row: bool,
+    topk: list[int],
+    fetch_options: FetchOptions | None = None,
+) -> None:
+    """Compute QC statistics and print them as JSON.
+
+    With ``write_metadata`` the statistics are also written to a separate report file
+    (see :func:`qc_report_path`). They are never written into the HFX document, because
+    the HFX schema forbids additional properties.
+    """
     hfx = read_hfx_json(metadata_json)
-    rows = load_frequency_rows(metadata_json, hfx)
+    rows = load_frequency_rows(metadata_json, hfx, fetch_options)
     qc = compute_qc(rows, topk=topk)
 
     if write_metadata:
-        # Store QC at top-level (not under metadata, which has additionalProperties: false)
-        hfx["qc"] = qc
-        # Note: top-level additionalProperties is also false in strict schema mode,
-        # but qc output is a local convenience file, not a submission document.
-        write_hfx_json(metadata_json, hfx)
+        report = qc_report_path(metadata_json)
+        report.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
 
     if index_row:
         row = flatten_index_row(hfx, qc)

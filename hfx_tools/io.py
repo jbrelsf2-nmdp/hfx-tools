@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import urlparse
 
+from .remote import FetchOptions, fetch_remote
 from .util import safe_relpath
 
 
@@ -28,7 +31,7 @@ def parse_frequency_location(freq_loc: str) -> tuple[str, str | None]:
     Returns (kind, value)
       - ("inline", None)
       - ("file", relative_path) for file://...
-      - ("http", uri) for http(s)://... (not bundled in MVP)
+      - ("http", uri) for http(s)://... (referenced, never bundled)
     """
     if freq_loc == "inline":
         return ("inline", None)
@@ -41,6 +44,11 @@ def parse_frequency_location(freq_loc: str) -> tuple[str, str | None]:
         # urlparse gives netloc + path; handle both
         raw = (u.netloc + u.path).lstrip("/")
         return ("file", safe_relpath(raw))
+
+    if "://" in freq_loc:
+        raise ValueError(
+            f"Unsupported frequencyLocation scheme '{u.scheme}'; supported: inline, file://, http(s)://"
+        )
 
     # allow plain relative path as a convenience (not strictly per schema format=uri)
     return ("file", safe_relpath(freq_loc))
@@ -55,7 +63,23 @@ def _resolve_header_mapping(hfx_obj: dict[str, Any]) -> dict[str, str]:
     return hfx_obj.get("metadata", {}).get("frequencyFileHeader", {})
 
 
-def load_frequency_rows(hfx_path: Path, hfx_obj: dict[str, Any]) -> list[tuple[str, float]]:
+def _location_suffix(location: str) -> str:
+    """Lower-case file suffix of a path or URL, ignoring any query string."""
+    return Path(urlparse(location).path).suffix.lower()
+
+
+def iter_frequency_rows(
+    hfx_path: Path,
+    hfx_obj: dict[str, Any],
+    fetch_options: FetchOptions | None = None,
+) -> Iterator[tuple[str, float]]:
+    """Yield ``(haplotype, frequency)`` rows without holding the file in memory.
+
+    Supports inline data, local ``.csv``/``.csv.gz`` (any gzip-compressed CSV) and
+    ``.parquet`` files, and http(s) locations. Remote files are downloaded to the
+    local cache first (see :mod:`hfx_tools.remote`) and then parsed from there.
+    Parquet is loaded eagerly because the format is not row-streamable here.
+    """
     md = hfx_obj.get("metadata", {})
     freq_loc = md.get("frequencyLocation")
     if not freq_loc:
@@ -68,34 +92,41 @@ def load_frequency_rows(hfx_path: Path, hfx_obj: dict[str, Any]) -> list[tuple[s
         rows = hfx_obj.get("frequencyData")
         if rows is None:
             raise ValueError("frequencyLocation is 'inline' but top-level frequencyData is missing")
-        out = []
         for r in rows:
-            out.append((r["haplotype"], float(r["frequency"])))
-        return out
+            yield (r["haplotype"], float(r["frequency"]))
+        return
 
     if kind == "http":
-        raise ValueError(
-            "http(s) frequencyLocation not supported in MVP loader; "
-            "please download locally or bundle with file://"
-        )
+        freq_file = fetch_remote(freq_loc, fetch_options)
+        is_parquet = _location_suffix(freq_loc) == ".parquet"
+    else:
+        rel = val
+        assert rel is not None
+        # Resolve relative to parent of metadata/ if inside build folder structure
+        base = hfx_path.parent
+        if base.name == "metadata":
+            base = base.parent
+        freq_file = (base / rel).resolve()
+        if not freq_file.exists():
+            raise FileNotFoundError(f"Referenced frequency file not found: {freq_file}")
+        suffix = freq_file.suffix.lower()
+        is_parquet = suffix == ".parquet"
+        if not is_parquet and suffix not in (".csv", ".gz"):
+            raise ValueError(f"Unsupported frequency file type: {freq_file.suffix}")
 
-    # file
-    rel = val
-    assert rel is not None
-    # Resolve relative to parent of metadata/ if inside build folder structure
-    base = hfx_path.parent
-    if base.name == "metadata":
-        base = base.parent
-    freq_file = (base / rel).resolve()
-    if not freq_file.exists():
-        raise FileNotFoundError(f"Referenced frequency file not found: {freq_file}")
+    if is_parquet:
+        yield from load_parquet(freq_file, header_map=header_map)
+    else:
+        yield from iter_csv(freq_file, header_map=header_map)
 
-    if freq_file.suffix.lower() == ".csv":
-        return load_csv(freq_file, header_map=header_map)
-    if freq_file.suffix.lower() == ".parquet":
-        return load_parquet(freq_file, header_map=header_map)
 
-    raise ValueError(f"Unsupported frequency file type: {freq_file.suffix}")
+def load_frequency_rows(
+    hfx_path: Path,
+    hfx_obj: dict[str, Any],
+    fetch_options: FetchOptions | None = None,
+) -> list[tuple[str, float]]:
+    """Return all frequency rows as a list. Use :func:`iter_frequency_rows` for large files."""
+    return list(iter_frequency_rows(hfx_path, hfx_obj, fetch_options))
 
 
 def _apply_header_map(fieldnames: list, header_map: dict[str, str]) -> dict[str, str]:
@@ -108,10 +139,23 @@ def _apply_header_map(fieldnames: list, header_map: dict[str, str]) -> dict[str,
     return reverse
 
 
-def load_csv(path: Path, header_map: dict[str, str] | None = None) -> list[tuple[str, float]]:
-    out: list[tuple[str, float]] = []
+def open_text(path: Path) -> IO[str]:
+    """Open a CSV file for reading as UTF-8 text, transparently decompressing gzip.
+
+    Compression is detected from the file's magic bytes rather than its name, so
+    names such as ``AAFA.freqs.gz`` and cached downloads both work.
+    """
+    with path.open("rb") as raw:
+        is_gzip = raw.read(2) == b"\x1f\x8b"
+    if is_gzip:
+        return gzip.open(path, "rt", encoding="utf-8", newline="")
+    return path.open("r", encoding="utf-8", newline="")
+
+
+def iter_csv(path: Path, header_map: dict[str, str] | None = None) -> Iterator[tuple[str, float]]:
+    """Stream ``(haplotype, frequency)`` rows from a plain or gzip-compressed CSV."""
     header_map = header_map or {}
-    with path.open("r", encoding="utf-8", newline="") as f:
+    with open_text(path) as f:
         reader = csv.DictReader(f)
         mapping = _apply_header_map(reader.fieldnames or [], header_map)
         # Determine which column names to use for haplotype and frequency
@@ -122,14 +166,17 @@ def load_csv(path: Path, header_map: dict[str, str] | None = None) -> list[tuple
                 haplo_col = orig
             elif canon == "frequency":
                 freq_col = orig
-        if haplo_col not in reader.fieldnames or freq_col not in reader.fieldnames:
+        if haplo_col not in (reader.fieldnames or []) or freq_col not in (reader.fieldnames or []):
             raise ValueError(
                 f"CSV must have columns haplotype,frequency (or mapped via frequencyFileHeader); "
                 f"found {reader.fieldnames}"
             )
         for row in reader:
-            out.append((row[haplo_col], float(row[freq_col])))
-    return out
+            yield (row[haplo_col], float(row[freq_col]))
+
+
+def load_csv(path: Path, header_map: dict[str, str] | None = None) -> list[tuple[str, float]]:
+    return list(iter_csv(path, header_map))
 
 
 def load_parquet(path: Path, header_map: dict[str, str] | None = None) -> list[tuple[str, float]]:
@@ -242,9 +289,14 @@ def _read_hfx_metadata_file(path: Path) -> HfxBundle:
     if not freq_loc:
         raise ValueError("metadata.frequencyLocation is required")
     header_map = _resolve_header_mapping(hfx_obj)
+    kind, rel = parse_frequency_location(freq_loc)
+    if kind == "http":
+        raise ValueError(
+            "Transforming a remote-data HFX is not supported; load its rows with "
+            "iter_frequency_rows() or download the data and bundle it with file://"
+        )
     rows = load_frequency_rows(path, hfx_obj)
 
-    kind, rel = parse_frequency_location(freq_loc)
     data_filename = Path(rel).name if (kind == "file" and rel) else None
     storage = _storage_from_location(freq_loc, data_filename)
     return HfxBundle(
@@ -288,8 +340,8 @@ def _read_hfx_archive(path: Path) -> HfxBundle:
 
         if kind == "http":
             raise ValueError(
-                "http(s) frequencyLocation is not supported for bundled transformation; "
-                "download locally or bundle with file://"
+                "Transforming a remote-data HFX is not supported; load its rows with "
+                "iter_frequency_rows() or download the data and bundle it with file://"
             )
 
         # file-backed: the data file is stored at the top level of the archive
@@ -403,9 +455,7 @@ def write_frequency_file(
                 "Parquet support requires pandas + pyarrow. "
                 "Install with: pip install -e '.[parquet]'"
             ) from e
-        df = pd.DataFrame(
-            {haplo_col: [h for h, _ in rows], freq_col: [f for _, f in rows]}
-        )
+        df = pd.DataFrame({haplo_col: [h for h, _ in rows], freq_col: [f for _, f in rows]})
         df.to_parquet(dest, index=False)
     else:
         raise ValueError(f"write_frequency_file does not support storage style '{storage}'")
@@ -418,7 +468,4 @@ def set_inline_frequency_data(hfx_obj: dict[str, Any], rows: list[tuple[str, flo
     ``frequencyData`` with ``{haplotype, frequency}`` objects.
     """
     hfx_obj.setdefault("metadata", {})["frequencyLocation"] = "inline"
-    hfx_obj["frequencyData"] = [
-        {"haplotype": haplo, "frequency": freq} for haplo, freq in rows
-    ]
-
+    hfx_obj["frequencyData"] = [{"haplotype": haplo, "frequency": freq} for haplo, freq in rows]

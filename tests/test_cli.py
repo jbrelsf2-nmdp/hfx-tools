@@ -15,7 +15,7 @@ def metadata_path(tmp_path: Path) -> Path:
         "version": "0.1.1",
         "metadata": {
             "outputResolution": [{"locus": "A", "resolution": "g"}],
-            "hfeMethod": {"method": "EM"},
+            "hfeMethod": {"method": "EM", "parameters": []},
             "cohortDescription": {
                 "species": "Homo sapiens",
                 "cohortSize": 2,
