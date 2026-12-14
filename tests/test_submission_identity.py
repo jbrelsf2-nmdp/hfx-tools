@@ -32,23 +32,16 @@ def test_invalid_submission_identities_are_rejected(identity):
         validate_submission_identity(identity)
 
 
-def test_packer_embeds_identity_without_changing_source_metadata(tmp_path):
+def test_packer_stores_identity_in_separate_member_without_changing_metadata(tmp_path, valid_doc):
     metadata_path = tmp_path / "metadata.json"
-    source = {
-        "version": "0.1.1",
-        "metadata": {
-            "producer": "Scientific producer remains intact",
-            "frequencyLocation": "inline",
-        },
-        "frequencyData": [],
-    }
-    metadata_path.write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
+    metadata_path.write_text(json.dumps(valid_doc, indent=2) + "\n", encoding="utf-8")
     original_contents = metadata_path.read_text(encoding="utf-8")
 
     archive_path = tmp_path / "submission.hfx"
     pack_hfx(
         metadata_path,
         archive_path,
+        write_manifest=True,
         submission_identity={
             "name": "Ada Lovelace",
             "affiliation": "Analytical Engine Institute",
@@ -58,13 +51,17 @@ def test_packer_embeds_identity_without_changing_source_metadata(tmp_path):
     )
 
     assert metadata_path.read_text(encoding="utf-8") == original_contents
-    assert json.loads(original_contents)["metadata"].get("submissionIdentity") is None
     with zipfile.ZipFile(archive_path) as archive:
         bundled = json.loads(archive.read("metadata.json"))
-    assert bundled["metadata"]["producer"] == source["metadata"]["producer"]
-    assert bundled["metadata"]["submissionIdentity"] == {
+        identity = json.loads(archive.read("submission-identity.json"))
+        manifest = json.loads(archive.read("MANIFEST.json"))
+    # The HFX schema forbids extra properties, so the document is untouched.
+    assert bundled == valid_doc
+    assert "submissionIdentity" not in bundled["metadata"]
+    assert identity == {
         "name": "Ada Lovelace",
         "affiliation": "Analytical Engine Institute",
         "github": "ada-lovelace",
         "orcid": "0000-0002-1825-0097",
     }
+    assert "submission-identity.json" in [f["path"] for f in manifest["files"]]

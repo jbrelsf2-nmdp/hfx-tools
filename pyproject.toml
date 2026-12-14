@@ -36,7 +36,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
-dependencies = []
+dependencies = ["jsonschema>=4.18"]
 
 [project.urls]
 Homepage = "https://github.com/societyforimmunepolymorphism/hfx-tools"
@@ -56,10 +56,14 @@ hfx-qc = "hfx_tools.cli:qc_main"
 hfx-inspect = "hfx_tools.cli:inspect_main"
 hfx-build = "hfx_tools.cli:build_main"
 hfx-reduce-loci = "hfx_tools.cli:reduce_main"
+hfx-fetch = "hfx_tools.cli:fetch_main"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["hfx_tools*"]
+
+[tool.setuptools.package-data]
+hfx_tools = ["schemas/*.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "hfx_tools.__version__" }

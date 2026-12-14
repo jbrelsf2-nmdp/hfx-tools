@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,6 +12,55 @@ from .inspect import inspect_any
 from .pack import pack_hfx
 from .qc import qc_hfx
 from .reduce import DEFAULT_FREQ_TOLERANCE, reduce_loci_hfx
+from .remote import FetchError, FetchOptions, fetch_remote, file_digests
+
+
+def _add_fetch_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("remote data")
+    group.add_argument("--cache-dir", type=Path, default=None, help="Download cache directory")
+    group.add_argument(
+        "--offline",
+        action="store_true",
+        default=None,
+        help="Never use the network; fail if remote data is not already cached",
+    )
+    group.add_argument("--timeout", type=float, default=30.0, help="Per-request timeout (seconds)")
+    group.add_argument("--retries", type=int, default=3, help="Download attempts")
+
+
+def _fetch_options(args: argparse.Namespace, **extra: object) -> FetchOptions:
+    return FetchOptions(
+        cache_dir=args.cache_dir,
+        offline=args.offline,
+        timeout=args.timeout,
+        retries=args.retries,
+        **extra,  # type: ignore[arg-type]
+    )
+
+
+def _add_remote_checksum_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group(
+        "remote data checksums",
+        "Recorded in MANIFEST.json for an http(s) frequencyLocation. Nothing is downloaded.",
+    )
+    group.add_argument("--remote-sha256", default=None, help="SHA-256 of the remote file")
+    group.add_argument("--remote-md5", default=None, help="MD5 of the remote file")
+    group.add_argument("--remote-bytes", type=int, default=None, help="Size of the remote file")
+    parser.add_argument(
+        "--skip-schema-validation",
+        action="store_true",
+        help="Do not validate against the HFX JSON Schema (debugging only)",
+    )
+
+
+def _remote_checksums(args: argparse.Namespace) -> dict[str, object] | None:
+    values = {
+        "sha256": args.remote_sha256,
+        "md5": args.remote_md5,
+        "bytes": args.remote_bytes,
+    }
+    values = {k: v for k, v in values.items() if v is not None}
+    return values or None
 
 
 def _add_pack_arguments(parser: argparse.ArgumentParser) -> None:
@@ -25,14 +75,17 @@ def _add_pack_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Include checksums in manifest/SHA* file",
     )
+    _add_remote_checksum_arguments(parser)
 
 
 def _add_qc_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("metadata_json", type=Path)
     parser.add_argument(
+        "--write-report",
         "--write-metadata",
+        dest="write_report",
         action="store_true",
-        help="Write computed QC stats into top-level hfx.qc",
+        help="Write QC stats to <metadata>.qc.json (never into the HFX document)",
     )
     parser.add_argument(
         "--index-row",
@@ -46,6 +99,7 @@ def _add_qc_arguments(parser: argparse.ArgumentParser) -> None:
         default=[10, 100, 1000],
         help="Top-K cutoffs for cumulative frequency",
     )
+    _add_fetch_arguments(parser)
 
 
 def _add_inspect_arguments(parser: argparse.ArgumentParser) -> None:
@@ -82,6 +136,7 @@ def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="Don't auto-update metadata.frequencyLocation for detected data files",
     )
+    _add_remote_checksum_arguments(parser)
 
 
 def _add_reduce_arguments(parser: argparse.ArgumentParser) -> None:
@@ -115,15 +170,18 @@ def _run_pack(args: argparse.Namespace) -> None:
         out_path=args.out,
         write_manifest=args.manifest,
         hash_alg=args.hash,
+        remote_checksums=_remote_checksums(args),
+        validate_schema=not args.skip_schema_validation,
     )
 
 
 def _run_qc(args: argparse.Namespace) -> None:
     qc_hfx(
         metadata_json=args.metadata_json,
-        write_metadata=args.write_metadata,
+        write_metadata=args.write_report,
         index_row=args.index_row,
         topk=args.topk,
+        fetch_options=_fetch_options(args),
     )
 
 
@@ -141,9 +199,31 @@ def _run_build(args: argparse.Namespace) -> None:
         write_manifest=not args.no_manifest,
         hash_alg=hash_alg,
         auto_update_frequency_location=not args.no_auto_update_location,
+        remote_checksums=_remote_checksums(args),
+        validate_schema=not args.skip_schema_validation,
     )
     if not result["success"]:
         raise SystemExit(f"Build failed: {result.get('error', 'validation errors')}")
+
+
+def _add_fetch_command_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("url", help="http(s) URL of a frequency file")
+    _add_fetch_arguments(parser)
+    parser.add_argument("--sha256", default=None, help="Expected SHA-256; fail on mismatch")
+    parser.add_argument("--md5", default=None, help="Expected MD5; fail on mismatch")
+    parser.add_argument("--bytes", type=int, default=None, help="Expected size; fail on mismatch")
+
+
+def _run_fetch(args: argparse.Namespace) -> None:
+    options = _fetch_options(
+        args, expected_sha256=args.sha256, expected_md5=args.md5, expected_bytes=args.bytes
+    )
+    try:
+        path = fetch_remote(args.url, options)
+    except (FetchError, ValueError) as exc:
+        raise SystemExit(f"fetch failed: {exc}") from exc
+    size, sha256, md5 = file_digests(path)
+    print(json.dumps({"path": str(path), "bytes": size, "sha256": sha256, "md5": md5}, indent=2))
 
 
 def _run_reduce(args: argparse.Namespace) -> None:
@@ -201,6 +281,16 @@ def build_main(argv: Sequence[str] | None = None) -> None:
     _run_build(parser.parse_args(argv))
 
 
+def fetch_main(argv: Sequence[str] | None = None) -> None:
+    """Run the standalone ``hfx-fetch`` command."""
+    parser = argparse.ArgumentParser(
+        prog="hfx-fetch",
+        description="Download a remote frequency file into the cache and print its checksums",
+    )
+    _add_fetch_command_arguments(parser)
+    _run_fetch(parser.parse_args(argv))
+
+
 def reduce_main(argv: Sequence[str] | None = None) -> None:
     """Run the standalone ``hfx-reduce-loci`` command."""
     parser = argparse.ArgumentParser(
@@ -231,6 +321,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     p_build = sub.add_parser("build", help="Build an HFX bundle from a folder")
     _add_build_arguments(p_build)
     p_build.set_defaults(handler=_run_build)
+
+    p_fetch = sub.add_parser(
+        "fetch", help="Download a remote frequency file into the cache and print its checksums"
+    )
+    _add_fetch_command_arguments(p_fetch)
+    p_fetch.set_defaults(handler=_run_fetch)
 
     p_reduce = sub.add_parser(
         "reduce-loci",

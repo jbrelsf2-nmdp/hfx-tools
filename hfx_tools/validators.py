@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .schema import validate_document
+
 logger = logging.getLogger(__name__)
 
 
@@ -37,6 +39,7 @@ class ValidationFramework:
     def _register_builtin_validators(self) -> None:
         """Register built-in validators."""
         self.register_validator("schema_version", validate_schema_version)
+        self.register_validator("json_schema", validate_json_schema)
         self.register_validator("metadata_required_fields", validate_metadata_required_fields)
         self.register_validator("frequency_location", validate_frequency_location)
         self.register_validator("frequency_data_format", validate_frequency_data_format)
@@ -122,6 +125,26 @@ def validate_schema_version(
         message=f"Schema version OK: {version}",
         level="info",
     )
+
+
+def validate_json_schema(
+    metadata_json: Path, hfx_obj: dict[str, Any], data_folder: Path
+) -> list[ValidationResult]:
+    """Validate the whole document against the version-specific HFX JSON Schema."""
+    issues = validate_document(hfx_obj)
+    if not issues:
+        return [
+            ValidationResult(
+                validator_name="json_schema",
+                passed=True,
+                message="Document conforms to the HFX JSON Schema",
+                level="info",
+            )
+        ]
+    return [
+        ValidationResult(validator_name="json_schema", passed=False, message=str(i), level="error")
+        for i in issues
+    ]
 
 
 def validate_metadata_required_fields(
