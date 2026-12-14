@@ -4,11 +4,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from .build import build_hfx_from_folder
 from .inspect import inspect_any
+from .licensing import check_license, format_report
 from .pack import pack_hfx
 from .prepare import PrepareError, prepare_release, refresh_documents
 from .qc import qc_hfx
@@ -381,7 +383,18 @@ def _run_reduce(args: argparse.Namespace) -> None:
         f"(storage={result['storage']}, "
         f"freq conservation error {result['frequency_conservation_error']:.3g})"
     )
+    for w in result["license_warnings"]:
+        print(f"license warning: {w}", file=sys.stderr)
     print(f"Wrote: {result['output_path']}")
+
+
+def _run_license(args: argparse.Namespace) -> None:
+    from .io import read_hfx_bundle
+
+    md = read_hfx_bundle(args.input).metadata
+    external = {"zenodo": args.zenodo_license} if args.zenodo_license else None
+    findings = check_license(md, external=external)
+    print(format_report(md, findings))
 
 
 def pack_main(argv: Sequence[str] | None = None) -> None:
@@ -542,6 +555,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     _add_reduce_arguments(p_reduce)
     p_reduce.set_defaults(handler=_run_reduce)
+
+    p_lic = sub.add_parser("license", help="Report the dataset license and licensing warnings")
+    p_lic.add_argument("input", type=Path, help=".hfx bundle or metadata JSON")
+    p_lic.add_argument("--zenodo-license", default=None, help="License id shown on Zenodo")
+    p_lic.set_defaults(handler=_run_license)
 
     args = parser.parse_args(argv)
     args.handler(args)
