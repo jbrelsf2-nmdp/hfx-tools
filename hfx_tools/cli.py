@@ -392,7 +392,8 @@ def _run_license(args: argparse.Namespace) -> None:
     from .io import read_hfx_bundle
 
     md = read_hfx_bundle(args.input).metadata
-    findings = check_license(md, external={"zenodo": args.zenodo_license} if args.zenodo_license else None)
+    external = {"zenodo": args.zenodo_license} if args.zenodo_license else None
+    findings = check_license(md, external=external)
     print(format_report(md, findings))
 
 
