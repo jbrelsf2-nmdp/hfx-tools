@@ -64,6 +64,9 @@ class ReleaseConfig:
         loci: Declared haplotype positions, in order. Each entry is a locus name or a list of
             alternative loci that may share one position (for example DRB3/DRB4/DRB5).
         expected_fields: Optional number of colon-separated fields every allele should have.
+        null_alleles: Placeholder alleles (for example ``DRBX*NNNN``) that are valid at a
+            position but are not real alleles. They are counted separately and are exempt from
+            the ``expected_fields`` check. Their locus must still be declared in ``loci``.
         separator: Separator between alleles in a haplotype.
     """
 
@@ -76,6 +79,7 @@ class ReleaseConfig:
     population_from_filename: str | None = None
     loci: list[list[str]] = field(default_factory=list)
     expected_fields: int | None = None
+    null_alleles: list[str] = field(default_factory=list)
     separator: str = "~"
 
     @classmethod
@@ -92,6 +96,7 @@ class ReleaseConfig:
             population_from_filename=raw.get("population_from_filename"),
             loci=loci,
             expected_fields=raw.get("expected_fields"),
+            null_alleles=list(raw.get("null_alleles", [])),
             separator=raw.get("separator", "~"),
         )
 
@@ -232,6 +237,7 @@ class PopulationStats:
         self.heap: list[float] = []
         self.field_hist: list[Counter[int]] = [Counter() for _ in range(n_positions)]
         self.locus_signatures: Counter[str] = Counter()
+        self.null_allele_counts: Counter[str] = Counter()
 
     def add_frequency(self, f: float) -> None:
         self.sum.add(f)
@@ -260,7 +266,9 @@ def _check_haplotype(stats: PopulationStats, haplotype: str, config: ReleaseConf
     for i, allele in enumerate(alleles):
         locus, star, _ = allele.partition("*")
         sig.append(locus)
-        if i < len(stats.field_hist):
+        if allele in config.null_alleles:
+            stats.null_allele_counts[allele] += 1
+        elif i < len(stats.field_hist):
             stats.field_hist[i][allele.count(":") + 1] += 1
         if config.loci and (not star or locus not in config.loci[i]):
             ok = False
@@ -429,6 +437,7 @@ def _summarise(
         "effective_number_of_haplotypes": math.exp(h) if st.min_pos is not None else None,
         "count_column_sum": st.count_sum.value if config.count_column else None,
         "observed_locus_combinations": dict(sorted(st.locus_signatures.items())),
+        "null_allele_records": dict(sorted(st.null_allele_counts.items())),
         "allele_fields_per_position": [
             {str(k): v for k, v in sorted(c.items())} for c in st.field_hist
         ],

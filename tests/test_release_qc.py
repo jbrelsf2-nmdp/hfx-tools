@@ -305,3 +305,32 @@ def test_cli_exit_codes_and_no_network(good_file: Path, tmp_path: Path):
         env=env,
     )
     assert never.returncode == 0
+
+
+def test_declared_null_alleles_are_counted_and_not_flagged(tmp_path: Path):
+    config = ReleaseConfig.from_dict(
+        {
+            "columns": {"haplotype": "Haplo", "frequency": "Freq"},
+            "loci": ["A", ["DRB3", "DRB4", "DRB5", "DRBX"], "DRB1"],
+            "expected_fields": 2,
+            "null_alleles": ["DRBX*NNNN"],
+        }
+    )
+    text = "Haplo,Freq\nA*01:01~DRBX*NNNN~DRB1*08:01,0.5\nA*02:01~DRB3*01:01~DRB1*03:01,0.5\n"
+    result = qc_file(write_gz(tmp_path / "N.freqs.gz", text), config)
+    pop = result["populations"]["N"]
+    assert result["issues"] == []
+    assert pop["null_allele_records"] == {"DRBX*NNNN": 1}
+    assert pop["allele_fields_per_position"][1] == {"2": 1}  # the placeholder is not counted
+
+
+def test_undeclared_placeholder_is_still_flagged(tmp_path: Path):
+    text = "Haplo,Freq\nA*01:01~DRBX*NNNN~DRB1*08:01,1.0\n"
+    config = ReleaseConfig.from_dict(
+        {
+            "columns": {"haplotype": "Haplo", "frequency": "Freq"},
+            "loci": ["A", ["DRB3", "DRB4", "DRB5"], "DRB1"],
+        }
+    )
+    result = qc_file(write_gz(tmp_path / "U.freqs.gz", text), config)
+    assert ("error", "malformed_haplotype") in {(i["level"], i["code"]) for i in result["issues"]}
