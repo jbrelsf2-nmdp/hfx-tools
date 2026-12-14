@@ -17,11 +17,13 @@ import http.client
 import logging
 import os
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -82,6 +84,25 @@ class FetchOptions:
     expected_md5: str | None = None
     expected_bytes: int | None = None
     opener: Opener | None = None
+
+
+@lru_cache(maxsize=1)
+def ssl_context() -> ssl.SSLContext:
+    """TLS context that verifies certificates, using the ``certifi`` CA bundle when installed.
+
+    Python builds that do not find the operating system's certificates (for example
+    uv-managed interpreters on macOS) fail with ``CERTIFICATE_VERIFY_FAILED`` otherwise.
+    """
+    try:
+        import certifi
+    except ImportError:  # pragma: no cover - certifi is a declared dependency
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def urlopen(request: urllib.request.Request, timeout: float | None = None) -> Any:
+    """``urllib.request.urlopen`` with certificate verification set up by :func:`ssl_context`."""
+    return urllib.request.urlopen(request, timeout=timeout, context=ssl_context())
 
 
 def validate_remote_url(url: str) -> str:
@@ -198,7 +219,7 @@ class _Truncated(Exception):
 
 
 def _download_once(url: str, part: Path, options: FetchOptions) -> None:
-    opener = options.opener or urllib.request.urlopen
+    opener = options.opener or urlopen
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     written = 0
     with opener(request, timeout=options.timeout) as response, part.open("wb") as out:

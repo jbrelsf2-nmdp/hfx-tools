@@ -164,3 +164,14 @@ def test_malformed_expected_digest_rejected_before_any_request(fetch_options):
     with pytest.raises(ValueError, match="SHA-256"):
         fetch_remote(URL, fetch_options(opener, expected_sha256="xyz"))
     assert opener.calls == 0
+
+
+def test_tls_context_verifies_certificates_and_uses_certifi():
+    import ssl
+
+    from hfx_tools.remote import ssl_context
+
+    ctx = ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname is True
+    assert ctx.cert_store_stats()["x509_ca"] > 0  # the certifi bundle was loaded
+    assert ssl_context() is ctx  # built once
