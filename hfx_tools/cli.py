@@ -10,6 +10,7 @@ from pathlib import Path
 from .build import build_hfx_from_folder
 from .inspect import inspect_any
 from .pack import pack_hfx
+from .prepare import PrepareError, prepare_release
 from .qc import qc_hfx
 from .reduce import DEFAULT_FREQ_TOLERANCE, reduce_loci_hfx
 from .release_qc import TOP_K_DEFAULT, ReleaseConfig, run_release, write_outputs
@@ -264,6 +265,37 @@ def _run_release_qc(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("config", type=Path, help="Release preparation JSON")
+    parser.add_argument("source_dir", type=Path, help="Directory holding the source data files")
+    parser.add_argument("-o", "--out", type=Path, required=True, help="Release directory to create")
+    parser.add_argument("--work-dir", type=Path, required=True, help="Where full QC reports go")
+    parser.add_argument("--tmp-dir", type=Path, default=None, help="Temporary files")
+
+
+def _run_prepare(args: argparse.Namespace) -> None:
+    spec = json.loads(args.config.read_text(encoding="utf-8"))
+    try:
+        out = prepare_release(
+            spec,
+            args.source_dir,
+            args.out,
+            args.work_dir,
+            base_dir=args.config.parent,
+            tmp_dir=args.tmp_dir,
+            progress=lambda m: print(m, flush=True),
+        )
+    except PrepareError as exc:
+        raise SystemExit(f"prepare failed: {exc}") from exc
+    s = out["result"]["summary"]
+    print(
+        f"Prepared {s['files']} files in {args.out}: "
+        f"{s['errors']} errors, {s['warnings']} warnings"
+    )
+    if s["errors"]:
+        raise SystemExit(1)
+
+
 def _run_reduce(args: argparse.Namespace) -> None:
     hash_alg = None if args.hash == "none" else args.hash
     result = reduce_loci_hfx(
@@ -342,6 +374,19 @@ def release_qc_main(argv: Sequence[str] | None = None) -> None:
     _run_release_qc(parser.parse_args(argv))
 
 
+def prepare_release_main(argv: Sequence[str] | None = None) -> None:
+    """Run the standalone ``hfx-prepare-release`` command."""
+    parser = argparse.ArgumentParser(
+        prog="hfx-prepare-release",
+        description=(
+            "Build a release directory: optionally drop columns (verified, sources untouched), "
+            "run QC, and write README, data dictionary, inventory and checksums. Local only."
+        ),
+    )
+    _add_prepare_arguments(parser)
+    _run_prepare(parser.parse_args(argv))
+
+
 def reduce_main(argv: Sequence[str] | None = None) -> None:
     """Run the standalone ``hfx-reduce-loci`` command."""
     parser = argparse.ArgumentParser(
@@ -384,6 +429,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     _add_release_qc_arguments(p_rqc)
     p_rqc.set_defaults(handler=_run_release_qc)
+
+    p_prep = sub.add_parser(
+        "prepare-release", help="Build a release directory with documentation and checksums"
+    )
+    _add_prepare_arguments(p_prep)
+    p_prep.set_defaults(handler=_run_prepare)
 
     p_reduce = sub.add_parser(
         "reduce-loci",
