@@ -1,0 +1,18 @@
+{
+  "release_id": "example-release",
+  "community": "your-community-slug",
+  "metadata": {
+    "title": "Example allele and haplotype frequency release",
+    "description": "<p>What the data are, who produced them, how the frequencies were estimated, and which populations and loci they cover.</p>",
+    "version": "1.0.0",
+    "license": "cc-by-4.0",
+    "creators": [
+      {"name": "Family, Given", "affiliation": "Your organisation", "orcid": "0000-0002-1825-0097"}
+    ],
+    "keywords": ["HLA", "haplotype frequency", "HFX"],
+    "related_identifiers": [
+      {"identifier": "10.1234/example-paper", "relation": "isSupplementTo", "scheme": "doi"}
+    ]
+  },
+  "files": ["POP1.freqs.gz", "POP2.freqs.gz", "README.md", "SHA256SUMS"]
+}

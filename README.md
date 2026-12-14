@@ -203,6 +203,11 @@ Outputs: `inventory.json`, `inventory.csv`, `qc.json`, `qc-summary.csv`, `qc-rep
 the file size apart from the duplicate check, which spills hashes to `--tmp-dir` in buckets. The exit
 code is 1 when an error is found (`--fail-on warning|never` changes this).
 
+### Publishing on Zenodo
+
+`hfx-zenodo` publishes original frequency files as a Zenodo dataset record, with a dry run, sandbox
+support, approval gates and community submission. See [docs/zenodo-publishing.md](docs/zenodo-publishing.md).
+
 ### Remote frequency data
 
 An HFX whose `metadata.frequencyLocation` is an `http(s)://` URL packs into a small archive that
