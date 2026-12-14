@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import urlparse
 
-from .remote import FetchOptions, fetch_remote
+from .remote import FetchOptions, fetch_remote, remote_basename
 from .util import safe_relpath
 
 
@@ -65,6 +65,8 @@ def _resolve_header_mapping(hfx_obj: dict[str, Any]) -> dict[str, str]:
 
 def _location_suffix(location: str) -> str:
     """Lower-case file suffix of a path or URL, ignoring any query string."""
+    if urlparse(location).scheme in ("http", "https"):
+        return Path(remote_basename(location)).suffix.lower()
     return Path(urlparse(location).path).suffix.lower()
 
 

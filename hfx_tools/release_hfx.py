@@ -193,6 +193,7 @@ def build_release_hfx(
                 write_manifest=True,
                 hash_alg="sha256",
                 remote_checksums={"bytes": f["size"], "sha256": f["sha256"], "md5": f["md5"]},
+                remote_name=f["name"],
                 reproducible=True,
             )
         stats = qc_pops[code]

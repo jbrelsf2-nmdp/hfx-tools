@@ -199,6 +199,7 @@ def test_one_valid_lightweight_hfx_per_data_file(tmp_path, cfg, manifest, qc, po
     assert md["creationDateTime"] == "2026-12-14T00:00:00Z"
     remote = [f for f in man["files"] if f.get("remote")]
     assert remote[0]["url"] == md["frequencyLocation"]
+    assert remote[0]["path"] == "AAA.freqs.gz"  # the data file's name, not "content"
     assert remote[0]["sha256"] == digest(DATA["AAA"])["sha256"]
 
 
@@ -476,3 +477,15 @@ def test_cli_build_then_verify_offline_from_cache(tmp_path, cfg, manifest, qc, p
 
     empty = run("verify-release", str(out), "--cache-dir", str(tmp_path / "nocache"), "--offline")
     assert empty.returncode == 1 and "FAIL" in empty.stdout
+
+
+def test_remote_names_come_from_the_file_not_the_content_suffix(tmp_path):
+    from hfx_tools.remote import cached_path, remote_basename
+
+    zenodo = "https://zenodo.org/api/records/1/files/AAFA.freqs.gz/content"
+    assert remote_basename(zenodo) == "AAFA.freqs.gz"
+    assert remote_basename("https://example.org/a/b.csv?download=1") == "b.csv"
+    assert remote_basename("https://example.org/files/my%20file.csv.gz") == "my file.csv.gz"
+    assert remote_basename("https://example.org/") == "remote"
+    assert remote_basename("https://example.org/content") == "content"
+    assert cached_path(zenodo, FetchOptions(cache_dir=tmp_path)).name == "AAFA.freqs.gz"

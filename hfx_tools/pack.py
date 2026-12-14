@@ -27,6 +27,7 @@ def pack_hfx(
     remote_checksums: Mapping[str, Any] | None = None,
     validate_schema: bool = True,
     reproducible: bool = False,
+    remote_name: str | None = None,
 ) -> None:
     """Pack a metadata JSON (and any local frequency file) into a ``.hfx`` archive.
 
@@ -47,6 +48,8 @@ def pack_hfx(
             makes no network requests.
         validate_schema: Validate the document against the HFX JSON Schema before
             writing. Disable only for debugging.
+        remote_name: File name to record for a remote data file in ``MANIFEST.json`` (default:
+            taken from the URL).
         reproducible: Use fixed timestamps and permissions inside the archive, so the same
             input always gives the same archive bytes.
 
@@ -93,7 +96,11 @@ def pack_hfx(
         files_to_add.append((freq_file_path, freq_arcname))
     elif kind == "http":
         validate_remote_url(freq_loc)
-        remote_record = {"path": remote_basename(freq_loc), "url": freq_loc, "remote": True}
+        remote_record = {
+            "path": remote_name or remote_basename(freq_loc),
+            "url": freq_loc,
+            "remote": True,
+        }
         remote_record.update(_clean_remote_checksums(remote_checksums))
     else:  # pragma: no cover - parse_frequency_location only returns the kinds above
         raise ValueError(f"Unsupported frequencyLocation: {freq_loc}")
