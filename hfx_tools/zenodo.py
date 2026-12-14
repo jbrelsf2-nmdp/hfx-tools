@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
 
-from .remote import file_digests, ssl_context
+from .remote import file_digests
 from .submission_identity import normalize_orcid
 
 TARGETS: dict[str, tuple[str, str]] = {
@@ -307,10 +307,7 @@ class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def _default_opener(request: urllib.request.Request, timeout: float | None = None) -> Any:
-    opener = urllib.request.build_opener(
-        _SameOriginRedirects, urllib.request.HTTPSHandler(context=ssl_context())
-    )
-    return opener.open(request, timeout=timeout)
+    return urllib.request.build_opener(_SameOriginRedirects).open(request, timeout=timeout)
 
 
 class ZenodoClient:

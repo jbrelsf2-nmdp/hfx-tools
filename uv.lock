@@ -225,7 +225,6 @@ wheels = [
 name = "hfx-tools"
 source = { editable = "." }
 dependencies = [
-    { name = "certifi" },
     { name = "jsonschema" },
 ]
 
@@ -248,7 +247,6 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "certifi", specifier = ">=2023.7.22" },
     { name = "jsonschema", specifier = ">=4.18" },
     { name = "pandas", marker = "extra == 'parquet'", specifier = ">=2.0" },
     { name = "pyarrow", marker = "extra == 'parquet'", specifier = ">=14.0" },
