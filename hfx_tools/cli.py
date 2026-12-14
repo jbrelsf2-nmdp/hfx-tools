@@ -10,7 +10,7 @@ from pathlib import Path
 from .build import build_hfx_from_folder
 from .inspect import inspect_any
 from .pack import pack_hfx
-from .prepare import PrepareError, prepare_release
+from .prepare import PrepareError, prepare_release, refresh_documents
 from .qc import qc_hfx
 from .reduce import DEFAULT_FREQ_TOLERANCE, reduce_loci_hfx
 from .release_qc import TOP_K_DEFAULT, ReleaseConfig, run_release, write_outputs
@@ -271,10 +271,22 @@ def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-o", "--out", type=Path, required=True, help="Release directory to create")
     parser.add_argument("--work-dir", type=Path, required=True, help="Where full QC reports go")
     parser.add_argument("--tmp-dir", type=Path, default=None, help="Temporary files")
+    parser.add_argument(
+        "--docs-only",
+        action="store_true",
+        help="Only re-render README.md and data-dictionary.md from an earlier run",
+    )
 
 
 def _run_prepare(args: argparse.Namespace) -> None:
     spec = json.loads(args.config.read_text(encoding="utf-8"))
+    if args.docs_only:
+        try:
+            refresh_documents(spec, args.out, args.work_dir, args.config.parent)
+        except PrepareError as exc:
+            raise SystemExit(f"prepare failed: {exc}") from exc
+        print(f"Rewrote README.md and data-dictionary.md in {args.out}")
+        return
     try:
         out = prepare_release(
             spec,
@@ -289,8 +301,7 @@ def _run_prepare(args: argparse.Namespace) -> None:
         raise SystemExit(f"prepare failed: {exc}") from exc
     s = out["result"]["summary"]
     print(
-        f"Prepared {s['files']} files in {args.out}: "
-        f"{s['errors']} errors, {s['warnings']} warnings"
+        f"Prepared {s['files']} files in {args.out}: {s['errors']} errors, {s['warnings']} warnings"
     )
     if s["errors"]:
         raise SystemExit(1)

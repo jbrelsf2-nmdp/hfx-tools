@@ -356,3 +356,41 @@ def prepare_release(
         json.dumps({"provenance": provenance}, indent=2) + "\n"
     )
     return {"result": result, "provenance": provenance}
+
+
+def refresh_documents(
+    spec: Mapping[str, Any], out_dir: Path, work_dir: Path, base_dir: Path
+) -> None:
+    """Re-render README and data dictionary from an earlier run, without redoing the data work.
+
+    Refuses to run unless every data file in ``out_dir`` still has the checksum recorded by
+    the earlier run, so the documents always describe the files that are actually there.
+    """
+    out_dir, work_dir = Path(out_dir), Path(work_dir)
+    try:
+        result = json.loads((work_dir / "qc.json").read_text(encoding="utf-8"))
+        provenance = json.loads((work_dir / "prepare-summary.json").read_text(encoding="utf-8"))[
+            "provenance"
+        ]
+    except (OSError, ValueError, KeyError) as exc:
+        raise PrepareError(f"No earlier run found in the work directory: {exc}") from exc
+    for info in result["files"]:
+        path = out_dir / info["file"]
+        if not path.is_file() or file_digests(path)[1] != info["sha256"]:
+            raise PrepareError(
+                f"{info['file']} changed since the earlier run; run the full preparation"
+            )
+    qc_raw = {**spec["qc"], "release_id": spec["release_id"], "glob": spec["source_glob"]}
+    config = ReleaseConfig.from_dict(qc_raw)
+    pops = _read_populations(
+        Path(base_dir) / spec["populations_csv"] if spec.get("populations_csv") else None
+    )
+    doc = spec["document"]
+    drop = list(spec.get("drop_columns", []))
+    (out_dir / "README.md").write_text(
+        render_readme(doc, result["files"], result, pops, provenance, drop), encoding="utf-8"
+    )
+    header = result["files"][0]["header"] if result["files"] else []
+    (out_dir / "data-dictionary.md").write_text(
+        render_dictionary(doc, header, config, pops), encoding="utf-8"
+    )

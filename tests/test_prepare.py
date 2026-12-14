@@ -232,3 +232,23 @@ def test_prepare_release_cli(tmp_path: Path):
     )  # fmt: skip
     assert proc.returncode == 0, proc.stderr
     assert "0 errors" in proc.stdout and (tmp_path / "out" / "README.md").exists()
+
+
+def test_docs_only_refresh_uses_new_text_and_checks_the_data(tmp_path: Path):
+    from hfx_tools.prepare import refresh_documents
+
+    src, cfg = make_release(tmp_path)
+    prepare_release(SPEC, src, tmp_path / "out", tmp_path / "work", cfg)
+    data_before = {p.name: p.read_bytes() for p in (tmp_path / "out").glob("*.gz")}
+
+    changed = json.loads(json.dumps(SPEC))
+    changed["document"]["summary"] = "A new summary."
+    refresh_documents(changed, tmp_path / "out", tmp_path / "work", cfg)
+    assert "A new summary." in (tmp_path / "out" / "README.md").read_text()
+    assert {p.name: p.read_bytes() for p in (tmp_path / "out").glob("*.gz")} == data_before
+
+    (tmp_path / "out" / "P1.freqs.gz").write_bytes(b"tampered")
+    with pytest.raises(PrepareError, match="changed since"):
+        refresh_documents(changed, tmp_path / "out", tmp_path / "work", cfg)
+    with pytest.raises(PrepareError, match="No earlier run"):
+        refresh_documents(changed, tmp_path / "out", tmp_path / "empty", cfg)
