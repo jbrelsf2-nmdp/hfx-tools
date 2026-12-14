@@ -203,10 +203,13 @@ def test_population_from_filename():
 def test_neumaier_beats_naive_summation():
     values = [1.0] + [1e-16] * 1_000_000
     acc = Neumaier()
+    naive = 0.0  # a plain loop; the built-in sum() is already compensated on Python 3.12+
     for v in values:
         acc.add(v)
-    assert acc.value == pytest.approx(math.fsum(values), abs=1e-15)
-    assert sum(values) != pytest.approx(math.fsum(values), abs=1e-15)
+        naive += v
+    exact = math.fsum(values)
+    assert acc.value == pytest.approx(exact, abs=1e-15)
+    assert naive != pytest.approx(exact, abs=1e-15)
 
 
 def test_tiny_frequencies_noted_but_kept(tmp_path: Path):
