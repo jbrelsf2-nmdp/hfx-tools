@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/societyforimmunepolymorphism/hfx-tools/schemas/release-manifest.schema.json",
+  "title": "HFX release manifest",
+  "description": "Written by hfx-zenodo manifest (hfx_tools.zenodo.build_manifest) from the published Zenodo record.",
+  "type": "object",
+  "required": ["release_id", "target", "record_id", "doi", "files"],
+  "properties": {
+    "release_id": {"type": "string", "minLength": 1},
+    "target": {"type": "string", "minLength": 1},
+    "record_id": {"type": ["integer", "string"]},
+    "doi": {"type": "string", "minLength": 1},
+    "concept_doi": {"type": ["string", "null"]},
+    "record_url": {"type": ["string", "null"]},
+    "title": {"type": ["string", "null"]},
+    "version": {"type": ["string", "null"]},
+    "license": {"type": ["string", "null"]},
+    "publication_date": {"type": ["string", "null"]},
+    "community": {"type": ["string", "null"]},
+    "community_complete": {"type": ["boolean", "null"]},
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "size", "md5"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "size": {"type": "integer", "minimum": 0},
+          "md5": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+          "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "download_url": {"type": ["string", "null"]},
+          "matches_local": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

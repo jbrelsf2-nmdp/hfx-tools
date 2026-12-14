@@ -12,6 +12,7 @@ inspecting, and validating HFX documents, implementing the [HFX specification](h
 - **`reduce-loci`** - Project an HFX onto a subset of loci by marginalizing out omitted loci
 - **Validation framework** - Extensible validation with built-in validators
 - **Streamlit UI** - Web-based interface for building HFX files
+- **Python API** - Stable entry points for validation, QC and Zenodo: [docs/python-api.md](docs/python-api.md). Release config and manifest formats: [docs/release-formats.md](docs/release-formats.md)
 
 ## Key schema facts
 
