@@ -41,6 +41,7 @@ from .io import (
     write_frequency_file,
     write_hfx_json,
 )
+from .licensing import check_transformation, get_license, record_derivation_license
 from .pack import pack_hfx
 
 # Delimiter between alleles in an HFX/GL-string haplotype.
@@ -385,6 +386,10 @@ def reduce_loci_hfx(
         source_loci=source_loci,
         source_identifier=input_path.name,
     )
+    # License stays as in the source; record it and collect advisory warnings.
+    source_license = get_license(metadata)
+    license_findings = check_transformation(metadata, "locus reduction")
+    record_derivation_license(metadata, source_license, input_path.name)
 
     # Write the transformed bundle, preserving the source storage style.
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,6 +435,8 @@ def reduce_loci_hfx(
             "output_frequency_sum": float(sum(f for _, f in reduced_rows)),
             "frequency_conservation_error": float(conservation_error),
             "storage": bundle.storage,
+            "license": source_license.label,
+            "license_warnings": [str(f) for f in license_findings if f.level == "warning"],
         }
     )
     return result
