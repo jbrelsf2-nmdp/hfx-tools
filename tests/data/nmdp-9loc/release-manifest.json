@@ -1,0 +1,32 @@
+{
+  "community": "sip",
+  "community_complete": true,
+  "concept_doi": "10.5281/zenodo.25205223",
+  "doi": "10.5281/zenodo.25205224",
+  "files": [
+    {
+      "download_url": "https://zenodo.org/api/records/25205224/files/AAFA.freqs.gz/content",
+      "matches_local": true,
+      "md5": "3307ad2f3534a5fd6e9d8905d8f6a890",
+      "name": "AAFA.freqs.gz",
+      "sha256": "4ec2d3e14da417a2c3c319b11113e8c6a4c9060a4af990df2fb3938242b74e04",
+      "size": 46891022
+    },
+    {
+      "download_url": "https://zenodo.org/api/records/25205224/files/AFA.freqs.gz/content",
+      "matches_local": true,
+      "md5": "d5f384b636128801e7eab30df6d5caca",
+      "name": "AFA.freqs.gz",
+      "sha256": "3a1d23b140092347dbad41ce2e753c3e4ec2d9fe35e913085e1db6e98bb32288",
+      "size": 61117766
+    }
+  ],
+  "license": "cc-by-nc-nd-4.0",
+  "publication_date": "2026-12-14",
+  "record_id": 25205224,
+  "record_url": "https://zenodo.org/records/25205224",
+  "release_id": "nmdp-us-hla-9loc-untrimmed",
+  "target": "production",
+  "title": "Classical HLA Allele and Haplotype Frequency Estimates in US Populations: Untrimmed Nine-Locus Haplotype Frequencies",
+  "version": "1.0.0"
+}
