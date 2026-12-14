@@ -59,6 +59,7 @@ hfx-reduce-loci = "hfx_tools.cli:reduce_main"
 hfx-fetch = "hfx_tools.cli:fetch_main"
 hfx-release-qc = "hfx_tools.cli:release_qc_main"
 hfx-prepare-release = "hfx_tools.cli:prepare_release_main"
+hfx-zenodo = "hfx_tools.zenodo_cli:entry"
 
 [tool.setuptools.packages.find]
 where = ["."]
