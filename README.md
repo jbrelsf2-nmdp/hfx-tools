@@ -208,6 +208,11 @@ code is 1 when an error is found (`--fail-on warning|never` changes this).
 `hfx-zenodo` publishes original frequency files as a Zenodo dataset record, with a dry run, sandbox
 support, approval gates and community submission. See [docs/zenodo-publishing.md](docs/zenodo-publishing.md).
 
+### HFX files for a published release
+
+`hfx-build-release` writes one lightweight HFX file per published data file, plus a catalog sidecar, and
+`hfx-verify-release` checks them against the schema and the remote data. See [docs/release-hfx.md](docs/release-hfx.md).
+
 ### Remote frequency data
 
 An HFX whose `metadata.frequencyLocation` is an `http(s)://` URL packs into a small archive that
@@ -591,6 +596,6 @@ make sync VENV=~/.hfx-tools/.venv
 ## Resources
 
 - [HFX Specification](https://github.com/societyforimmunepolymorphism/hfx) - Authoritative format specification and schema
-- [phycus](https://github.com/nmdp-bioinformatics/phycus) - Related NMDP bioinformatics tools
+- [phycus](https://github.com/societyforimmunepolymorphism/phycus) - Public catalog of HFX datasets
 - [Issues & Discussions](https://github.com/societyforimmunepolymorphism/hfx-tools/issues) - Report bugs or suggest features
 - [HFX Spec Issues](https://github.com/societyforimmunepolymorphism/hfx/issues) - Discuss spec-related questions

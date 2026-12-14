@@ -43,7 +43,7 @@ Homepage = "https://github.com/societyforimmunepolymorphism/hfx-tools"
 Repository = "https://github.com/societyforimmunepolymorphism/hfx-tools"
 Issues = "https://github.com/societyforimmunepolymorphism/hfx-tools/issues"
 "HFX Specification" = "https://github.com/societyforimmunepolymorphism/hfx"
-"Related Tools" = "https://github.com/nmdp-bioinformatics/phycus"
+"Related Tools" = "https://github.com/societyforimmunepolymorphism/phycus"
 
 [project.optional-dependencies]
 parquet = ["pandas>=2.0", "pyarrow>=14.0"]
@@ -60,6 +60,8 @@ hfx-fetch = "hfx_tools.cli:fetch_main"
 hfx-release-qc = "hfx_tools.cli:release_qc_main"
 hfx-prepare-release = "hfx_tools.cli:prepare_release_main"
 hfx-zenodo = "hfx_tools.zenodo_cli:entry"
+hfx-build-release = "hfx_tools.cli:build_release_main"
+hfx-verify-release = "hfx_tools.cli:verify_release_main"
 
 [tool.setuptools.packages.find]
 where = ["."]
