@@ -165,6 +165,44 @@ hfx-qc metadata.json --write-report --topk 10 100 1000
 the input. QC output is never added to the HFX document, because the HFX schema does not allow
 extra properties.
 
+### Release inventory and QC
+
+`hfx-release-qc` inventories and checks a directory of original frequency files. It only reads the
+files, needs no network, and never trims, renormalises, rounds or corrects anything. Unexpected values
+are reported as `error` or `warning` issues.
+
+```bash
+hfx-release-qc /path/to/data -c release.json -o qc-out --tmp-dir /scratch
+```
+
+`release.json` describes the files:
+
+```json
+{
+  "release_id": "my-release",
+  "glob": "*.freqs.gz",
+  "columns": {"haplotype": "Haplo", "frequency": "Freq", "count": "Count"},
+  "loci": ["A", "C", "B", ["DRB3", "DRB4", "DRB5"], "DRB1"],
+  "expected_fields": 2
+}
+```
+
+`loci` lists the haplotype positions in order. A list gives loci that may share one position. Add
+`"population": "<column>"` under `columns` for long-format files that hold several populations;
+otherwise the population is the file name up to the first dot (or the `population` group of
+`population_from_filename`).
+
+For each file it reports the size and the SHA-256 and MD5 of the compressed bytes. For each
+population it reports record, distinct and duplicate counts, missing, non-finite, zero and negative
+frequencies, the frequency sum (compensated summation) and its deviation from 1, minimum positive and
+maximum frequency, cumulative frequency of the top 10/100/1000/10000 haplotypes, Shannon entropy and
+effective number of haplotypes, observed locus combinations, and consistency with the declared loci.
+
+Outputs: `inventory.json`, `inventory.csv`, `qc.json`, `qc-summary.csv`, `qc-report.md` and
+`SHA256SUMS` (compressed source files). They are identical on every run. Memory use does not grow with
+the file size apart from the duplicate check, which spills hashes to `--tmp-dir` in buckets. The exit
+code is 1 when an error is found (`--fail-on warning|never` changes this).
+
 ### Remote frequency data
 
 An HFX whose `metadata.frequencyLocation` is an `http(s)://` URL packs into a small archive that
