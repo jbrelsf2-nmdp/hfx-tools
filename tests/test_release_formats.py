@@ -107,3 +107,21 @@ def test_validate_file_reports_unreadable_and_bad_json(tmp_path):
 def test_assert_valid_lists_problems():
     with pytest.raises(ValueError, match="Invalid release-qc-config"):
         assert_valid_release_document("release-qc-config", {"glob": 1})
+
+
+# Trimmed copies of the NMDP nine-locus release files (file lists cut to a few entries; no
+# frequency data, no tokens). They must stay valid: the schemas reject unknown keys, so this
+# catches a schema that is stricter than a real release.
+NMDP = REPO / "tests/data/nmdp-9loc"
+
+
+@pytest.mark.parametrize(
+    "kind,name",
+    [
+        ("release-qc-config", "release-qc-config.json"),
+        ("zenodo-release", "zenodo-release.json"),
+        ("release-manifest", "release-manifest.json"),
+    ],
+)
+def test_real_nmdp_release_files_are_valid(kind, name):
+    assert validate_release_file(kind, NMDP / name) == []
