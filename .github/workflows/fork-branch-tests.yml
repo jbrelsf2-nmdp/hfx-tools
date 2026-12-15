@@ -1,0 +1,72 @@
+name: Test every fork branch
+
+# Fork-only workflow (jbrelsf2-nmdp). Runs the repository's own `make ci FROZEN=1` (sync, lint,
+# test, build) on every branch of this fork, each in its own job, without adding files to the
+# branches. Inert in any other repository. No secrets, nothing is published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: "Space-separated branches to test (empty = all branches)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "41 6 * * *"
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-branch-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    if: github.repository_owner == 'jbrelsf2-nmdp'
+    runs-on: ubuntu-latest
+    outputs:
+      branches: ${{ steps.list.outputs.branches }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.branches }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            names=$(printf '%s\n' $REQUESTED)
+          else
+            names=$(gh api "repos/$GITHUB_REPOSITORY/branches?per_page=100" --paginate --jq '.[].name')
+          fi
+          json=$(printf '%s\n' "$names" | sed '/^$/d' | jq -R . | jq -cs .)
+          echo "Branches: $json"
+          echo "branches=$json" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: list
+    if: github.repository_owner == 'jbrelsf2-nmdp' && needs.list.outputs.branches != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.list.outputs.branches) }}
+    name: ${{ matrix.branch }}
+    steps:
+      - name: Check out ${{ matrix.branch }}
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: "pyproject.toml"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: make ci
+        run: make ci FROZEN=1
