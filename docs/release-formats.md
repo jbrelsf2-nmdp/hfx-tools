@@ -32,5 +32,6 @@ it, and where it was published (the Zenodo record taken from the release manifes
 tokens and no frequency data. `format_version` is 1. License handling is outside this format, apart
 from copying the license id Zenodo reports for the record.
 
-Not yet covered by a schema: the release preparation config (`hfx-prepare-release`), the release HFX
+Not yet covered by a schema: the release preparation config (`hfx-prepare-release`; keys are
+documented in [prepare-release.md](prepare-release.md)), the release HFX
 build config and catalog sidecar (`hfx-build-release`), and the Zenodo state file.

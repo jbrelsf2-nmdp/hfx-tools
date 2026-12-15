@@ -239,7 +239,16 @@ def _run_fetch(args: argparse.Namespace) -> None:
 
 def _add_release_qc_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("source_dir", type=Path, help="Directory holding the original data files")
-    parser.add_argument("-c", "--config", type=Path, required=True, help="Release config JSON")
+    parser.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        required=True,
+        help=(
+            "Release config JSON. Note: expected_fields is the number of colon-separated "
+            "fields per allele name (A*01:01 = 2), not the number of loci"
+        ),
+    )
     parser.add_argument("-o", "--out", type=Path, required=True, help="Output directory")
     parser.add_argument(
         "--top-k", type=int, nargs="+", default=list(TOP_K_DEFAULT), help="Top-K cutoffs"
@@ -275,7 +284,15 @@ def _run_release_qc(args: argparse.Namespace) -> None:
 
 
 def _add_prepare_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("config", type=Path, help="Release preparation JSON")
+    parser.add_argument(
+        "config",
+        type=Path,
+        help=(
+            "Release preparation JSON (see docs/prepare-release.md). Note: qc.expected_fields "
+            "is the number of colon-separated fields per allele name (A*01:01 = 2), "
+            "not the number of loci"
+        ),
+    )
     parser.add_argument("source_dir", type=Path, help="Directory holding the source data files")
     parser.add_argument("-o", "--out", type=Path, required=True, help="Release directory to create")
     parser.add_argument("--work-dir", type=Path, required=True, help="Where full QC reports go")

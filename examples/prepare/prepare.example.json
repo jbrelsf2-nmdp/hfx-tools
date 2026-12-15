@@ -1,0 +1,32 @@
+{
+  "release_id": "example-v1.0.0",
+  "source_glob": "*.freqs.gz",
+  "drop_columns": ["Count"],
+  "populations_csv": "populations.example.csv",
+  "qc": {
+    "columns": {"haplotype": "Haplo", "frequency": "Freq"},
+    "population_from_filename": "^(?P<population>[A-Za-z0-9]+)\\.freqs\\.gz$",
+    "loci": ["A", "C", "B", ["DRB3", "DRB4", "DRB5", "DRBX"], "DRB1", "DQB1"],
+    "expected_fields": 2,
+    "null_alleles": ["DRBX*NNNN"],
+    "separator": "~"
+  },
+  "document": {
+    "title": "Example HLA haplotype frequencies (synthetic)",
+    "summary": "Synthetic example showing how a release is described. Not real population data.",
+    "sections": [
+      {"heading": "Method", "text": "Describe how the frequencies were estimated."},
+      {"heading": "Citation", "text": "Say how to cite the data."}
+    ],
+    "columns": {
+      "Haplo": "Six-locus haplotype, alleles separated by ~",
+      "Freq": "Estimated haplotype frequency"
+    },
+    "haplotype_format": "A~C~B~DRB3/4/5/X~DRB1~DQB1, IPD-IMGT/HLA allele names.",
+    "allele_notes": [
+      "Alleles have two fields (for example A*01:01).",
+      "DRBX*NNNN marks a DRB3/4/5 position where no gene is present."
+    ],
+    "facts": {"License": "CC BY 4.0", "Status": "example"}
+  }
+}

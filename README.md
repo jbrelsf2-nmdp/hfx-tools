@@ -12,7 +12,7 @@ inspecting, and validating HFX documents, implementing the [HFX specification](h
 - **`reduce-loci`** - Project an HFX onto a subset of loci by marginalizing out omitted loci
 - **Validation framework** - Extensible validation with built-in validators
 - **Streamlit UI** - Web-based interface for building HFX files
-- **Python API** - Stable entry points for validation, QC and Zenodo: [docs/python-api.md](docs/python-api.md). Release config and manifest formats: [docs/release-formats.md](docs/release-formats.md)
+- **Python API** - Stable entry points for validation, QC and Zenodo: [docs/python-api.md](docs/python-api.md). Release config and manifest formats: [docs/release-formats.md](docs/release-formats.md). Preparing a release (`hfx-prepare-release` config): [docs/prepare-release.md](docs/prepare-release.md)
 
 ## Key schema facts
 
@@ -110,20 +110,35 @@ The most common workflow:
 hfx-build /path/to/input_folder -n output_name
 ```
 
-Expected folder structure:
+Expected folder structure (everything at the top level; subfolders such as `metadata/` or `data/`
+are not searched):
 ```
 input_folder/
-├── metadata.json      # Required: HFX metadata (optionally with inline frequencyData)
-└── frequencies.csv    # Optional: if frequencyLocation = "file://frequencies.csv"
+├── metadata.json      # Required: exactly one *.json file (MANIFEST.json is ignored)
+└── frequencies.csv    # Optional: one *.csv or *.parquet file (case-insensitive extension)
 ```
 
+How the folder is read:
+- **Metadata**: the top-level `*.json` files, except `MANIFEST.json`. Keep exactly one. If there are
+  several, the first one found is used and a warning goes to the build log.
+- **Data file**: top-level files ending in `.csv` or `.parquet`. A `.gz` file (for example
+  `freqs.csv.gz`) is **not** detected. For a gzip file, set `frequencyLocation` to
+  `file://<name>.csv.gz` yourself, or point it at a URL (see below).
+- **Auto-detect runs only when there is exactly one data file.** With two or more, auto-update is
+  skipped and a warning is logged.
+
 This will:
-1. Read `metadata.json` from `input_folder/`
-2. **Auto-detect** a frequency data file in the same folder
-3. **Auto-update** `metadata.frequencyLocation` to `file://<filename>` (unless already set to remote or inline)
+1. Read the metadata JSON from `input_folder/`
+2. **Auto-detect** a single `.csv`/`.parquet` file in the same folder
+3. **Auto-update** `metadata.frequencyLocation` to `file://<filename>` and **rewrite the metadata
+   file in place**. It does this when the field is empty or a `file://` value. It leaves the field
+   alone when it is `inline` or starts with `http` (http or https): such a build produces an HFX that
+   points to remote data, without bundling a file
 4. **Validate** all data with built-in validators
 5. **Pack** into a single `output_name.hfx` file
 6. **Log** all validation results to `output_name.build.log`
+
+Use `--no-auto-update-location` to keep `frequencyLocation` exactly as written.
 
 Example:
 ```bash
@@ -188,7 +203,8 @@ hfx-release-qc /path/to/data -c release.json -o qc-out --tmp-dir /scratch
 }
 ```
 
-`loci` lists the haplotype positions in order. A list gives loci that may share one position. Add
+`expected_fields` is the number of colon-separated fields in each allele name (`A*01:01` has 2), not
+the number of loci. `loci` lists the haplotype positions in order. A list gives loci that may share one position. Add
 `"population": "<column>"` under `columns` for long-format files that hold several populations;
 otherwise the population is the file name up to the first dot (or the `population` group of
 `population_from_filename`).

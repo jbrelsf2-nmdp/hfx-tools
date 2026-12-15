@@ -1,0 +1,3 @@
+population_code,population_name,broad_population_code,population_level,cohort_size,country
+TSTA,Example population A (synthetic),TST,detailed,1000,US
+TSTB,Example population B (synthetic),TST,detailed,300,US
