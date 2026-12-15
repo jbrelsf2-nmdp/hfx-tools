@@ -294,6 +294,14 @@ Key properties:
 - **Storage style preserved** - CSV→CSV, Parquet→Parquet, inline→inline. There
   is no silent conversion between storage styles, and non-standard column
   headers declared via `metadata.frequencyFileHeader` are preserved.
+- **Remote data** - a lightweight HFX whose `frequencyLocation` is an `https` URL
+  (for example a file on Zenodo, as indexed by PHYCUS) is reduced directly. The
+  data file is downloaded to the cache, checked against the size, SHA-256 and MD5
+  in the source `MANIFEST.json`, and streamed. The output is a self-contained
+  bundle with the reduced data as CSV (`AAFA.freqs.gz` becomes `AAFA.freqs.csv`;
+  a Parquet source stays Parquet). The source URL and SHA-256 are recorded in the
+  provenance. A source without recorded checksums is reduced but reported as
+  `NO CHECKSUM`.
 - **Metadata & provenance** - cohort, nomenclature, methodology, producer,
   license, and header mappings are preserved. `metadata.outputResolution` is
   restricted to the selected loci, and the projection is recorded in
@@ -308,6 +316,14 @@ Options:
 - `--no-manifest` - skip `MANIFEST.json`
 - `--hash {md5,sha256,none}` - checksum algorithm (default: sha256)
 - `--tolerance FLOAT` - max allowed deviation between input/output total frequency
+- `--cache-dir`, `--offline`, `--timeout`, `--retries` - remote data, as for `hfx-fetch`
+
+Reducing a file published on Zenodo:
+
+```bash
+hfx-reduce-loci nmdp.us-hla-untrimmed-v1.0.0.AAFA.A-C-B-DRBX-DRB1-DQA1-DQB1-DPA1-DPB1.hfx \
+    --loci A C B DRB1 DQB1 DPB1 -o AAFA.6loc.hfx
+```
 
 Programmatic use:
 

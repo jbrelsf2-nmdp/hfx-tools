@@ -335,3 +335,164 @@ def test_reduce_total_frequency_is_conserved(tmp_path):
     result = reduce_loci_hfx(src, ["A", "DRB1"], out)
     assert result["input_frequency_sum"] == pytest.approx(result["output_frequency_sum"])
     assert result["frequency_conservation_error"] <= 1e-9
+
+
+# ---------------------------------------------------------------------------
+# Remote-data HFX (lightweight HFX pointing at Zenodo, as indexed by PHYCUS)
+# ---------------------------------------------------------------------------
+
+REMOTE_URL = "https://zenodo.org/api/records/123/files/TEST.freqs.gz/content"
+
+
+def _remote_body():
+    import gzip
+
+    lines = ["Haplo,Freq"] + [f"{h},{f}" for h, f in SAMPLE_ROWS]
+    return gzip.compress(("\n".join(lines) + "\n").encode("utf-8"))
+
+
+def _build_remote_hfx(tmp_path, body, record_checksums=True):
+    """A lightweight .hfx with only metadata.json and MANIFEST.json, like PHYCUS files."""
+    import hashlib
+
+    folder = tmp_path / "src_remote"
+    folder.mkdir()
+    meta = _base_metadata(REMOTE_URL, header_map={"Haplo": "haplotype", "Freq": "frequency"})
+    meta_path = folder / "metadata.json"
+    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    checksums = (
+        {
+            "bytes": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "md5": hashlib.md5(body).hexdigest(),
+        }
+        if record_checksums
+        else None
+    )
+    out = tmp_path / "src_remote.hfx"
+    pack_hfx(meta_path, out, write_manifest=True, hash_alg="sha256", remote_checksums=checksums)
+    with zipfile.ZipFile(out) as z:
+        assert set(z.namelist()) == {"metadata.json", "MANIFEST.json"}
+    return out
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("network access attempted")
+
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+
+
+def test_reduce_remote_hfx_streams_verified_download(tmp_path, fetch_options, no_network):
+    import hashlib
+
+    from conftest import FakeOpener
+
+    body = _remote_body()
+    src = _build_remote_hfx(tmp_path, body)
+    opener = FakeOpener(body)
+    out = tmp_path / "reduced.hfx"
+
+    result = reduce_loci_hfx(
+        src, ["A", "B", "DRB1", "DQB1"], out, fetch_options=fetch_options(opener)
+    )
+
+    assert opener.calls == 1
+    assert result["source"] == REMOTE_URL
+    assert result["source_checksum_verified"] is True
+    assert result["storage"] == "csv"
+    assert result["n_input_haplotypes"] == 3
+    assert result["n_output_haplotypes"] == 2
+    assert result["frequency_conservation_error"] == pytest.approx(0.0, abs=1e-9)
+
+    # The output is self-contained: the reduced data are bundled, not remote.
+    with zipfile.ZipFile(out) as z:
+        assert "TEST.freqs.csv" in z.namelist()
+        assert z.read("TEST.freqs.csv").decode("utf-8").splitlines()[0] == "Haplo,Freq"
+    bundle = read_hfx_bundle(out)
+    assert bundle.metadata["frequencyLocation"] == "file://TEST.freqs.csv"
+    assert sum(f for _, f in bundle.rows) == pytest.approx(1.0)
+    assert [e["locus"] for e in bundle.metadata["outputResolution"]] == ["A", "B", "DRB1", "DQB1"]
+
+    params = {p["parameter"]: p["value"] for p in bundle.metadata["hfeMethod"]["parameters"]}
+    assert params["derivation.source"] == REMOTE_URL
+    assert params["derivation.sourceSha256"] == hashlib.sha256(body).hexdigest()
+
+
+def test_reduce_remote_hfx_reuses_cache(tmp_path, fetch_options, no_network):
+    from conftest import FakeOpener
+
+    body = _remote_body()
+    src = _build_remote_hfx(tmp_path, body)
+    opener = FakeOpener(body)
+    options = fetch_options(opener)
+
+    reduce_loci_hfx(src, ["A"], tmp_path / "a.hfx", fetch_options=options)
+    reduce_loci_hfx(
+        src, ["A", "C", "B", "DRB1", "DQB1", "DPB1"], tmp_path / "six.hfx", fetch_options=options
+    )
+
+    assert opener.calls == 1  # second reduction used the verified cached copy
+
+
+def test_reduce_remote_hfx_checksum_mismatch_fails(tmp_path, fetch_options, no_network):
+    from conftest import FakeOpener
+
+    from hfx_tools.remote import ChecksumError
+
+    src = _build_remote_hfx(tmp_path, _remote_body())
+    tampered = _remote_body() + b"x"
+    out = tmp_path / "reduced.hfx"
+
+    with pytest.raises(ChecksumError):
+        reduce_loci_hfx(src, ["A"], out, fetch_options=fetch_options(FakeOpener(tampered)))
+    assert not out.exists()
+
+
+def test_reduce_remote_hfx_without_recorded_checksums_reports_unverified(
+    tmp_path, fetch_options, no_network
+):
+    from conftest import FakeOpener
+
+    body = _remote_body()
+    src = _build_remote_hfx(tmp_path, body, record_checksums=False)
+
+    result = reduce_loci_hfx(
+        src, ["A"], tmp_path / "a.hfx", fetch_options=fetch_options(FakeOpener(body))
+    )
+
+    assert result["source_checksum_verified"] is False
+
+
+def test_reduce_remote_hfx_offline_without_cache_fails(tmp_path, fetch_options, no_network):
+    from conftest import FakeOpener
+
+    from hfx_tools.remote import OfflineError
+
+    src = _build_remote_hfx(tmp_path, _remote_body())
+    with pytest.raises(OfflineError):
+        reduce_loci_hfx(
+            src,
+            ["A"],
+            tmp_path / "a.hfx",
+            fetch_options=fetch_options(FakeOpener(b""), offline=True),
+        )
+
+
+def test_reduce_cli_remote_hfx(tmp_path, monkeypatch, capsys):
+    from conftest import FakeOpener
+
+    from hfx_tools.cli import reduce_main
+
+    body = _remote_body()
+    src = _build_remote_hfx(tmp_path, body)
+    monkeypatch.setattr("urllib.request.urlopen", FakeOpener(body))
+    out = tmp_path / "a.hfx"
+
+    reduce_main([str(src), "--loci", "A", "-o", str(out), "--cache-dir", str(tmp_path / "c")])
+
+    printed = capsys.readouterr().out
+    assert f"Source data: {REMOTE_URL} (checksum verified)" in printed
+    assert f"Wrote: {out}" in printed
+    assert read_hfx_bundle(out).rows  # readable, self-contained
