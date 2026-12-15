@@ -284,6 +284,37 @@ def read_hfx_bundle(path: Path) -> HfxBundle:
     return _read_hfx_metadata_file(path)
 
 
+def read_hfx_document(path: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return ``(hfx_obj, manifest)`` without reading any frequency data.
+
+    ``path`` is a ``.hfx`` archive or a metadata JSON file. ``manifest`` is the parsed
+    ``MANIFEST.json`` of an archive, or ``None`` when there is none (always ``None`` for a
+    bare JSON file).
+    """
+    path = Path(path)
+    if path.suffix.lower() != ".hfx":
+        return read_hfx_json(path), None
+    with zipfile.ZipFile(path, "r") as z:
+        names = z.namelist()
+        if "metadata.json" not in names:
+            raise ValueError(f"No metadata.json found inside {path}")
+        hfx_obj = json.loads(z.read("metadata.json").decode("utf-8"))
+        manifest = (
+            json.loads(z.read("MANIFEST.json").decode("utf-8"))
+            if "MANIFEST.json" in names
+            else None
+        )
+    return hfx_obj, manifest
+
+
+def remote_manifest_entry(manifest: dict[str, Any] | None, url: str) -> dict[str, Any] | None:
+    """Return the ``MANIFEST.json`` entry recorded for the remote file at ``url``, if any."""
+    for entry in (manifest or {}).get("files", []):
+        if entry.get("remote") and entry.get("url") == url:
+            return entry
+    return None
+
+
 def _read_hfx_metadata_file(path: Path) -> HfxBundle:
     hfx_obj = read_hfx_json(path)
     md = hfx_obj.get("metadata", {})

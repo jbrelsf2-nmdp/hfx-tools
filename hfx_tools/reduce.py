@@ -25,8 +25,10 @@ The module is split into two layers:
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,13 +38,18 @@ from .io import (
     STORAGE_INLINE,
     STORAGE_PARQUET,
     HfxBundle,
+    iter_frequency_rows,
+    parse_frequency_location,
     read_hfx_bundle,
+    read_hfx_document,
+    remote_manifest_entry,
     set_inline_frequency_data,
     write_frequency_file,
     write_hfx_json,
 )
 from .licensing import check_transformation, get_license, record_derivation_license
 from .pack import pack_hfx
+from .remote import FetchOptions, remote_basename
 
 # Delimiter between alleles in an HFX/GL-string haplotype.
 ALLELE_DELIM = "~"
@@ -173,17 +180,18 @@ def validate_selected_loci(
 
 
 def reduce_frequency_rows(
-    rows: Sequence[tuple[str, float]], selected_loci: Sequence[str]
+    rows: Iterable[tuple[str, float]], selected_loci: Sequence[str]
 ) -> list[tuple[str, float]]:
     """Marginalize frequency rows onto ``selected_loci``.
 
     Every source haplotype is projected onto the selected loci; rows that map to
     the same reduced haplotype have their frequencies summed. The output order
     is deterministic: reduced haplotypes appear in the order their first
-    contributing source row was encountered.
+    contributing source row was encountered. ``rows`` is consumed once, so it
+    may be a stream; only the reduced rows are held in memory.
 
     Args:
-        rows: Source ``(haplotype, frequency)`` rows.
+        rows: Source ``(haplotype, frequency)`` rows (any iterable).
         selected_loci: The loci to retain, in output order.
 
     Returns:
@@ -244,6 +252,7 @@ def _record_projection_provenance(
     selected_loci: Sequence[str],
     source_loci: Sequence[str],
     source_identifier: str | None,
+    source_sha256: str | None = None,
 ) -> None:
     """Record the locus-projection derivation in ``metadata.hfeMethod``.
 
@@ -280,6 +289,8 @@ def _record_projection_provenance(
         params.append(
             {"parameter": "derivation.source", "value": source_identifier}
         )
+    if source_sha256:
+        params.append({"parameter": "derivation.sourceSha256", "value": source_sha256})
 
     hfe["parameters"] = params
     metadata["hfeMethod"] = hfe
@@ -300,15 +311,19 @@ class ReduceResult(dict):
         n_input_haplotypes / n_output_haplotypes: Row counts.
         input_frequency_sum / output_frequency_sum: Total frequencies.
         frequency_conservation_error: Absolute difference of the two sums.
-        storage: The storage style preserved (inline/csv/parquet).
+        storage: The storage style of the output (inline/csv/parquet).
+        source: The source file name, or the URL of remote source data.
+        source_checksum_verified: True if remote data were checked against a recorded
+            SHA-256 or MD5.
     """
 
 
-def _detect_source_loci(bundle: HfxBundle) -> list[str]:
+def _detect_source_loci(bundle: HfxBundle, first_haplotype: str | None = None) -> list[str]:
     """Determine the ordered locus set for the source dataset.
 
     Prefers ``metadata.outputResolution`` when it is present and consistent;
-    otherwise falls back to the loci observed in the first frequency row.
+    otherwise falls back to the loci observed in the first frequency row
+    (``first_haplotype`` for streamed sources, else ``bundle.rows[0]``).
     """
     declared = [
         entry.get("locus")
@@ -317,9 +332,79 @@ def _detect_source_loci(bundle: HfxBundle) -> list[str]:
     ]
     if declared:
         return declared
-    if bundle.rows:
-        return haplotype_loci(bundle.rows[0][0])
+    if first_haplotype is None and bundle.rows:
+        first_haplotype = bundle.rows[0][0]
+    if first_haplotype is not None:
+        return haplotype_loci(first_haplotype)
     raise ValueError("Cannot determine source loci: no outputResolution and no data")
+
+
+@dataclasses.dataclass
+class _Source:
+    """Where the rows to reduce come from: an in-memory bundle or a verified remote stream."""
+
+    bundle: HfxBundle
+    rows: Iterable[tuple[str, float]]
+    identifier: str
+    sha256: str | None = None
+    verified: bool = False
+
+
+def _bundled_data_name(url: str) -> tuple[str, str]:
+    """Name and storage style for a remote file once it is bundled into the output.
+
+    ``AAFA.freqs.gz`` becomes ``AAFA.freqs.csv`` (written uncompressed, like every bundled
+    CSV); a ``.parquet`` file keeps its name.
+    """
+    name = remote_basename(url)
+    if name.lower().endswith(".parquet"):
+        return name, STORAGE_PARQUET
+    if name.lower().endswith(".gz"):
+        name = name[:-3]
+    if not name.lower().endswith(".csv"):
+        name = f"{name}.csv"
+    return name, STORAGE_CSV
+
+
+def _open_source(input_path: Path, fetch_options: FetchOptions | None) -> _Source:
+    """Open the rows of ``input_path``, streaming them if the data are remote.
+
+    For an http(s) ``frequencyLocation`` the file is downloaded to the cache and checked
+    against the size, SHA-256 and MD5 recorded for it in ``MANIFEST.json`` (unless the
+    caller already set expected values). Rows are then streamed, never all held in memory.
+    """
+    hfx_obj, manifest = read_hfx_document(input_path)
+    loc = hfx_obj.get("metadata", {}).get("frequencyLocation")
+    if not loc or parse_frequency_location(loc)[0] != "http":
+        bundle = read_hfx_bundle(input_path)
+        return _Source(bundle=bundle, rows=bundle.rows, identifier=input_path.name)
+
+    entry = remote_manifest_entry(manifest, loc) or {}
+    options = fetch_options or FetchOptions()
+    options = dataclasses.replace(
+        options,
+        expected_sha256=options.expected_sha256 or entry.get("sha256"),
+        expected_md5=options.expected_md5 or entry.get("md5"),
+        expected_bytes=(
+            options.expected_bytes if options.expected_bytes is not None else entry.get("bytes")
+        ),
+    )
+    data_name, storage = _bundled_data_name(loc)
+    bundle = HfxBundle(
+        hfx_obj=hfx_obj,
+        rows=[],
+        storage=storage,
+        data_filename=data_name,
+        header_map=dict(hfx_obj.get("metadata", {}).get("frequencyFileHeader", {}) or {}),
+        source_path=input_path,
+    )
+    return _Source(
+        bundle=bundle,
+        rows=iter_frequency_rows(input_path, hfx_obj, options),
+        identifier=loc,
+        sha256=options.expected_sha256,
+        verified=bool(options.expected_sha256 or options.expected_md5),
+    )
 
 
 def reduce_loci_hfx(
@@ -330,6 +415,7 @@ def reduce_loci_hfx(
     hash_alg: str | None = "sha256",
     tolerance: float = DEFAULT_FREQ_TOLERANCE,
     submission_identity: Mapping[str, Any] | None = None,
+    fetch_options: FetchOptions | None = None,
 ) -> ReduceResult:
     """Reduce an HFX bundle to a subset of loci and write a new HFX bundle.
 
@@ -339,6 +425,12 @@ def reduce_loci_hfx(
     (inline/CSV/Parquet) and header conventions, updates the locus definition
     and records the projection in provenance, then packs a fresh, validated
     ``.hfx`` with newly generated manifests/checksums.
+
+    If the source data are remote (an http(s) ``frequencyLocation``, as in the
+    lightweight HFX files PHYCUS indexes), the data file is downloaded to the cache,
+    checked against the checksums in the source ``MANIFEST.json``, and streamed. The
+    output is a self-contained bundle holding the reduced data as CSV (Parquet for a
+    Parquet source).
 
     Args:
         input_path: Source ``.hfx`` bundle or metadata JSON.
@@ -350,6 +442,7 @@ def reduce_loci_hfx(
             total frequency (frequency-conservation check).
         submission_identity: Optional identity embedded into the output bundle
             (passed through to :func:`hfx_tools.pack.pack_hfx`).
+        fetch_options: Cache, offline, timeout and retry settings for remote data.
 
     Returns:
         A :class:`ReduceResult` describing the transformation.
@@ -357,22 +450,40 @@ def reduce_loci_hfx(
     Raises:
         ValueError: On invalid/duplicate/missing loci, or if frequency is not
             conserved within ``tolerance``.
+        hfx_tools.remote.FetchError: If remote data cannot be fetched or does not
+            match its recorded checksums.
     """
     input_path = Path(input_path)
     output_path = Path(output_path)
 
-    bundle = read_hfx_bundle(input_path)
-    source_loci = _detect_source_loci(bundle)
+    source = _open_source(input_path, fetch_options)
+    bundle = source.bundle
+    rows: Iterator[tuple[str, float]] = iter(source.rows)
+    first = next(rows, None)
+    if first is not None:
+        rows = itertools.chain([first], rows)
+    source_loci = _detect_source_loci(bundle, first[0] if first else None)
     selected = validate_selected_loci(selected_loci, source_loci)
 
-    reduced_rows = reduce_frequency_rows(bundle.rows, selected)
+    n_input = 0
+    input_sum = 0.0
 
-    conservation_error = frequency_conservation_error(bundle.rows, reduced_rows)
+    def counted(it: Iterable[tuple[str, float]]) -> Iterator[tuple[str, float]]:
+        nonlocal n_input, input_sum
+        for haplotype, freq in it:
+            n_input += 1
+            input_sum += float(freq)
+            yield haplotype, freq
+
+    reduced_rows = reduce_frequency_rows(counted(rows), selected)
+    output_sum = sum(f for _, f in reduced_rows)
+
+    conservation_error = abs(input_sum - output_sum)
     if conservation_error > tolerance:
         raise ValueError(
             f"Frequency not conserved: input sum "
-            f"{sum(f for _, f in bundle.rows):.10f} vs output sum "
-            f"{sum(f for _, f in reduced_rows):.10f} "
+            f"{input_sum:.10f} vs output sum "
+            f"{output_sum:.10f} "
             f"(deviation {conservation_error:.3g} > tolerance {tolerance:g})"
         )
 
@@ -384,7 +495,8 @@ def reduce_loci_hfx(
         metadata,
         selected_loci=selected,
         source_loci=source_loci,
-        source_identifier=input_path.name,
+        source_identifier=source.identifier,
+        source_sha256=source.sha256,
     )
     # License stays as in the source; record it and collect advisory warnings.
     source_license = get_license(metadata)
@@ -429,12 +541,14 @@ def reduce_loci_hfx(
             "output_path": str(output_path),
             "selected_loci": list(selected),
             "source_loci": list(source_loci),
-            "n_input_haplotypes": len(bundle.rows),
+            "n_input_haplotypes": n_input,
             "n_output_haplotypes": len(reduced_rows),
-            "input_frequency_sum": float(sum(f for _, f in bundle.rows)),
-            "output_frequency_sum": float(sum(f for _, f in reduced_rows)),
+            "input_frequency_sum": float(input_sum),
+            "output_frequency_sum": float(output_sum),
             "frequency_conservation_error": float(conservation_error),
             "storage": bundle.storage,
+            "source": source.identifier,
+            "source_checksum_verified": source.verified,
             "license": source_license.label,
             "license_warnings": [str(f) for f in license_findings if f.level == "warning"],
         }
