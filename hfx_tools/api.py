@@ -25,6 +25,13 @@ from pathlib import Path
 from typing import Any
 
 from . import zenodo as _z
+from .detect import (
+    DetectionReport,
+    DetectorConfig,
+    Finding,
+    detect_individual_level_data_file,
+    detect_individual_level_data_in_rows,
+)
 from .io import load_frequency_rows, read_hfx_json
 from .qc import compute_qc
 from .release_formats import (
@@ -48,6 +55,9 @@ __all__ = [
     "API_VERSION",
     "FORMAT_KINDS",
     "ConfigError",
+    "DetectionReport",
+    "DetectorConfig",
+    "Finding",
     "FormatIssue",
     "SchemaIssue",
     "ValidationIssue",
@@ -56,6 +66,8 @@ __all__ = [
     "ZenodoRelease",
     "assert_valid_release_document",
     "build_submission_manifest",
+    "detect_individual_level_data",
+    "detect_individual_level_data_in_rows",
     "qc_hfx",
     "qc_release",
     "validate_hfx",
@@ -129,6 +141,27 @@ def validate_hfx(metadata_json: Path, data_folder: Path | None = None) -> Valida
 def validate_hfx_document(doc: Any, version: str | None = None) -> list[SchemaIssue]:
     """Validate an in-memory HFX document against the JSON Schema. Empty list means valid."""
     return _validate_schema(doc, version)
+
+
+def detect_individual_level_data(
+    metadata_json: Path,
+    config: DetectorConfig | None = None,
+    fetch_options: FetchOptions | None = None,
+) -> DetectionReport:
+    """Check an HFX file for signs of individual-level genetic data (hfx-submit ADR 0011).
+
+    Runs the schema check, column-name heuristics and cardinality heuristics. Returns a
+    :class:`DetectionReport`: ``flagged`` (any finding), ``rejected`` (a finding asks for
+    rejection) and ``findings``, each with a stable ``code`` and a human ``reason``. An empty
+    report does not prove the data is clean; the attestation and curator review still apply.
+
+    Raises:
+        ConfigError: the metadata file cannot be read or is not JSON.
+    """
+    try:
+        return detect_individual_level_data_file(Path(metadata_json), config, fetch_options)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"Cannot read HFX metadata {Path(metadata_json).name}: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
