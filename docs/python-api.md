@@ -24,6 +24,26 @@ report.ok; report.errors; report.warnings; report.to_dict()
 issues = api.validate_hfx_document(doc)                # list[SchemaIssue], in memory
 ```
 
+`validate_hfx` and `validate_hfx_document` pick the schema from the document's `version`
+(`0.1.0`, `0.1.1`, `0.2.0`). Other versions are reported as a `version` issue.
+
+## Individual-level data detector
+
+```python
+report = api.detect_individual_level_data(Path("metadata.json"), config=api.DetectorConfig())
+report.flagged; report.rejected; report.to_dict()
+for f in report.findings:
+    f.layer, f.code, f.action, f.reason, f.evidence    # action is "reject" or "flag"
+# already in memory: api.detect_individual_level_data_in_rows(doc, rows, columns, config)
+```
+
+Implements layers 1 and 2 of hfx-submit ADR 0011: the schema check, column-name heuristics
+(identifier and genotype columns, genotype strings in the haplotype column) and cardinality
+heuristics (rows near `cohortSize`, frequencies equal to 1/2n). Thresholds and extra column
+patterns are in `DetectorConfig`. An empty report does not prove the data is clean; the submitter
+attestation and curator review remain. A frequency file that cannot be read gives a `flag`
+finding (`data_unreadable`).
+
 ## QC
 
 ```python

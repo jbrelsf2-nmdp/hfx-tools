@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .schema import validate_document
+from .schema import SUPPORTED_VERSIONS, validate_document
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ class ValidationFramework:
 
 # Built-in validators
 
-HFX_SCHEMA_VERSION = "0.1.1"
+HFX_SCHEMA_VERSION = "0.1.1"  # version written into new documents
 
 
 def validate_schema_version(
@@ -112,11 +112,14 @@ def validate_schema_version(
             message=f"Missing required top-level 'version' field (expected '{HFX_SCHEMA_VERSION}')",
             level="error",
         )
-    if version != HFX_SCHEMA_VERSION:
+    if version not in SUPPORTED_VERSIONS:
         return ValidationResult(
             validator_name="schema_version",
             passed=False,
-            message=f"Version mismatch: found '{version}', expected '{HFX_SCHEMA_VERSION}'",
+            message=(
+                f"Version mismatch: found '{version}', "
+                f"supported: {', '.join(SUPPORTED_VERSIONS)}"
+            ),
             level="error",
         )
     return ValidationResult(
