@@ -172,6 +172,7 @@ def _add_reduce_arguments(parser: argparse.ArgumentParser) -> None:
         default=DEFAULT_FREQ_TOLERANCE,
         help="Max allowed deviation between input and output total frequency",
     )
+    _add_fetch_arguments(parser)
 
 
 def _run_pack(args: argparse.Namespace) -> None:
@@ -369,14 +370,21 @@ def _run_verify_release(args: argparse.Namespace) -> None:
 
 def _run_reduce(args: argparse.Namespace) -> None:
     hash_alg = None if args.hash == "none" else args.hash
-    result = reduce_loci_hfx(
-        input_path=args.input,
-        selected_loci=args.loci,
-        output_path=args.out,
-        write_manifest=not args.no_manifest,
-        hash_alg=hash_alg,
-        tolerance=args.tolerance,
-    )
+    try:
+        result = reduce_loci_hfx(
+            input_path=args.input,
+            selected_loci=args.loci,
+            output_path=args.out,
+            write_manifest=not args.no_manifest,
+            hash_alg=hash_alg,
+            tolerance=args.tolerance,
+            fetch_options=_fetch_options(args),
+        )
+    except FetchError as exc:
+        raise SystemExit(f"reduce failed: {exc}") from exc
+    if result["source"] != args.input.name:
+        state = "checksum verified" if result["source_checksum_verified"] else "NO CHECKSUM"
+        print(f"Source data: {result['source']} ({state})")
     print(
         f"Reduced {result['source_loci']} -> {result['selected_loci']}: "
         f"{result['n_input_haplotypes']} -> {result['n_output_haplotypes']} haplotypes "
