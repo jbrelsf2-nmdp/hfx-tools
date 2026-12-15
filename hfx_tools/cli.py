@@ -345,6 +345,11 @@ def _add_verify_release_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--sidecar", type=Path, default=None, help="Catalog sidecar JSON")
     parser.add_argument("--deep", action="store_true", help="Also parse each data file")
     parser.add_argument("--only", nargs="+", default=None, help="Verify only these .hfx names")
+    parser.add_argument(
+        "--only-present",
+        action="store_true",
+        help="Check only the .hfx files present; sidecar entries without a file are not failures",
+    )
     _add_fetch_arguments(parser)
 
 
@@ -356,6 +361,7 @@ def _run_verify_release(args: argparse.Namespace) -> None:
         sidecar,
         deep=args.deep,
         only=set(args.only) if args.only else None,
+        only_present=args.only_present,
     )
     bad = 0
     for name, problems in results.items():

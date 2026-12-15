@@ -364,6 +364,8 @@ def test_verify_directory_checks_sidecar_and_duplicate_ids(tmp_path, cfg, manife
     broken["entries"]["urn:hfx:test:rel-v1.0.0:ZZZ:A-B"] = {"hfx_file": "missing.hfx"}
     dup.unlink()
     assert verify_release_dir(out, opts, broken)["missing.hfx"]
+    subset = verify_release_dir(out, opts, broken, only_present=True)
+    assert "missing.hfx" not in subset and all(not p for p in subset.values())
 
 
 def test_deep_verification_counts_records(tmp_path, cfg, manifest, qc, pops):
@@ -474,6 +476,15 @@ def test_cli_build_then_verify_offline_from_cache(tmp_path, cfg, manifest, qc, p
     )
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "2 of 2 verified" in ok.stdout
+
+    (out / "test.rel-v1.0.0.AAA.A-B.hfx").rename(tmp_path / "keep.hfx")
+    partial = ["--sidecar", str(out / "sidecar.json"), "--cache-dir", str(cache), "--offline"]
+    default = run("verify-release", str(out), *partial)
+    assert default.returncode == 1 and "listed in the sidecar but not found" in default.stdout
+    subset = run("verify-release", str(out), *partial, "--deep", "--only-present")
+    assert subset.returncode == 0, subset.stdout + subset.stderr
+    assert "1 of 1 verified" in subset.stdout
+    (tmp_path / "keep.hfx").rename(out / "test.rel-v1.0.0.AAA.A-B.hfx")
 
     empty = run("verify-release", str(out), "--cache-dir", str(tmp_path / "nocache"), "--offline")
     assert empty.returncode == 1 and "FAIL" in empty.stdout

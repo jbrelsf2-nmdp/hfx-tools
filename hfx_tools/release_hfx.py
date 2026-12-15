@@ -317,8 +317,13 @@ def verify_release_dir(
     sidecar: Mapping[str, Any] | None = None,
     deep: bool = False,
     only: set[str] | None = None,
+    only_present: bool = False,
 ) -> dict[str, list[str]]:
-    """Verify every ``.hfx`` in a directory, and that identifiers are unique."""
+    """Verify every ``.hfx`` in a directory, and that identifiers are unique.
+
+    With ``only_present`` a sidecar entry without a file in the directory is not a failure,
+    so a user holding a few files of a release can check just those.
+    """
     results: dict[str, list[str]] = {}
     ids: dict[str, str] = {}
     for path in sorted(Path(hfx_dir).glob("*.hfx")):
@@ -335,7 +340,7 @@ def verify_release_dir(
                 probs.append(f"duplicate hfxID, also used by {ids[hid]}")
             ids[hid] = path.name
         results[path.name] = probs
-    if sidecar is not None:
+    if sidecar is not None and not only_present:
         listed = {e["hfx_file"] for e in sidecar.get("entries", {}).values()}
         for missing in sorted(listed - set(results)):
             results[missing] = ["listed in the sidecar but not found"]

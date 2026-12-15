@@ -61,6 +61,14 @@ published checksum, and every file has a verified download URL. It does not cont
 5. The data file can be fetched and its size, SHA-256 and MD5 equal the values archived in the
    HFX. With `--deep` its records are parsed and counted against the sidecar.
 
+With `--sidecar`, every file the sidecar lists must be in the directory. If you downloaded only some
+files of a release, add `--only-present`: the files you have are checked in full, and sidecar entries
+without a file are not reported as failures. The default is unchanged.
+
+```bash
+hfx-verify-release hfx/ --sidecar sidecar.json --deep --only-present
+```
+
 Use `--cache-dir`, `--offline`, `--timeout` and `--retries` as for `hfx-fetch`.
 
 ## Reading the data
